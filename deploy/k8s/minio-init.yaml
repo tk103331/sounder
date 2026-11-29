@@ -1,0 +1,62 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sounder-minio-init
+  namespace: sounder
+spec:
+  backoffLimit: 20
+  template:
+    metadata:
+      labels:
+        app: sounder-minio-init
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      containers:
+        - name: minio-init
+          image: minio/mc:latest
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              until mc alias set local http://sounder-minio:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"; do sleep 3; done
+              mc mb -p local/sounder || true
+              mc anonymous set none local/sounder || true
+              cat > /tmp/archive-read-policy.json <<'POLICY'
+              {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::sounder/workers/*"]}]}
+              POLICY
+              mc admin policy create local sounder-archive-read /tmp/archive-read-policy.json || true
+              mc admin user add local "$MINIO_READ_USER" "$MINIO_READ_PASSWORD" || true
+              mc admin policy attach local sounder-archive-read --user "$MINIO_READ_USER"
+          env:
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef: { name: sounder-secrets, key: MINIO_ROOT_USER }
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: sounder-secrets, key: MINIO_ROOT_PASSWORD }
+            - name: MINIO_READ_USER
+              valueFrom:
+                secretKeyRef: { name: sounder-secrets, key: MINIO_READ_USER }
+            - name: MINIO_READ_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: sounder-secrets, key: MINIO_READ_PASSWORD }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: minio-init
+  namespace: sounder
+spec:
+  podSelector:
+    matchLabels: { app: sounder-minio-init }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: { app: sounder-minio }
+      ports:
+        - { protocol: TCP, port: 9000 }

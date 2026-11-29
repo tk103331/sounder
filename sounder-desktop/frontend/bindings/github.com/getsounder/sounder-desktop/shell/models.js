@@ -30,6 +30,29 @@ export class Device {
              */
             this["name"] = "";
         }
+        if (!("workerType" in $$source)) {
+            /**
+             * local-computer | local-sandbox
+             * @member
+             * @type {string}
+             */
+            this["workerType"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * shared | device
+             * @member
+             * @type {string | undefined}
+             */
+            this["configMode"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["shareEnabled"] = undefined;
+        }
         if (!("kind" in $$source)) {
             /**
              * desktop-container | desktop-process
@@ -37,6 +60,13 @@ export class Device {
              * @type {string}
              */
             this["kind"] = "";
+        }
+        if (!("platform" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["platform"] = "";
         }
         if (!("form" in $$source)) {
             /**
@@ -125,6 +155,13 @@ export class Endpoint {
              */
             this["baseUrl"] = "";
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["proxyUrl"] = undefined;
+        }
         if (!("token" in $$source)) {
             /**
              * @member
@@ -159,5 +196,127 @@ export class Endpoint {
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new Endpoint(/** @type {Partial<Endpoint>} */($$parsedSource));
+    }
+}
+
+/**
+ * RemoteDesktop 返回嵌入式桌面页面地址。
+ */
+export class RemoteDesktop {
+    /**
+     * Creates a new RemoteDesktop instance.
+     * @param {Partial<RemoteDesktop>} [$$source = {}] - The source object to create the RemoteDesktop.
+     */
+    constructor($$source = {}) {
+        if (!("url" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["url"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RemoteDesktop instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {RemoteDesktop}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RemoteDesktop(/** @type {Partial<RemoteDesktop>} */($$parsedSource));
+    }
+}
+
+export class TerminalResult {
+    /**
+     * Creates a new TerminalResult instance.
+     * @param {Partial<TerminalResult>} [$$source = {}] - The source object to create the TerminalResult.
+     */
+    constructor($$source = {}) {
+        if (!("output" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["output"] = "";
+        }
+        if (!("exitCode" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["exitCode"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TerminalResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {TerminalResult}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TerminalResult(/** @type {Partial<TerminalResult>} */($$parsedSource));
+    }
+}
+
+export class WorkspaceEntry {
+    /**
+     * Creates a new WorkspaceEntry instance.
+     * @param {Partial<WorkspaceEntry>} [$$source = {}] - The source object to create the WorkspaceEntry.
+     */
+    constructor($$source = {}) {
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("path" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["path"] = "";
+        }
+        if (!("isDir" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["isDir"] = false;
+        }
+        if (!("isSymlink" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["isSymlink"] = false;
+        }
+        if (!("size" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["size"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceEntry instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {WorkspaceEntry}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WorkspaceEntry(/** @type {Partial<WorkspaceEntry>} */($$parsedSource));
     }
 }

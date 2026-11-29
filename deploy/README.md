@@ -15,9 +15,15 @@ make up
 |---|---|---|
 | `sounder-gateway` | 9090 | Worker 隧道、事件扇出 |
 | `sounder-worker` | 8080 | Agent 执行（HTTP + SSE） |
-| `sounder-postgres` | 5432 | 控制面会话元数据（server 默认写入） |
-| `sounder-redis` | 6379 | 路由表 / 队列（预留） |
-| `sounder-minio` | 9000 / 9001 | 对象存储（控制台 9001） |
+| `sounder-postgres` | 5432 | 控制面元数据、Gateway Worker 状态与完整事件历史 |
+| `sounder-redis` | 6379 | Gateway Worker 租约、RPC 跨副本转发和事件流 |
+| `sounder-minio` | 9000 / 9001 | PiG 会话历史与任务计划归档（控制台 9001） |
+
+Gateway 可以横向扩展。Worker 的 WebSocket 隧道仍由一个 Gateway 实例持有；Redis 记录实例归属并将 RPC 中继到对应实例，Redis Streams 跨实例扇出并短期重放事件。Postgres 保留 Worker 状态和完整事件历史，Redis 与 Postgres 都是 Gateway 启动和就绪的必需依赖。
+
+Worker 使用绑定自身 Worker ID 的签名令牌，将会话 JSONL 与 `plan.json` 经 Gateway 归档：每轮对话完成后同步，另有 30 秒补同步；启动时从 Gateway 恢复本地缺失的历史。每轮完整消息对象由 Gateway 写入 MinIO，轮次摘要与统计写入 Postgres；Server 校验会话权限后直接从 Postgres 和 MinIO 读取历史。Worker 不连接 MinIO，MinIO 使用持久卷存储对象。
+
+Server 使用 `MINIO_READ_USER` / `MINIO_READ_PASSWORD` 对应的只读账号读取轮次对象；`sounder-minio-init` 会创建该账号，只授予 `workers/*` 对象的读取权限。生产环境请为该账号设置独立强密码。
 
 ## 验证
 

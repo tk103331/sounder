@@ -3,6 +3,7 @@ package store
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -60,6 +61,10 @@ func (m *Memory) EnsureDevice(d Device) (Device, error) {
 		if d.Form != "" {
 			dev.Form = d.Form
 		}
+		if d.WorkerType != "" {
+			dev.WorkerType = d.WorkerType
+		}
+		// A device's config mode is explicit on creation; reconnects keep user choice.
 		if d.Platform != "" {
 			dev.Platform = d.Platform
 		}
@@ -83,12 +88,168 @@ func (m *Memory) EnsureDevice(d Device) (Device, error) {
 	if d.Form == "" {
 		d.Form = "sandbox"
 	}
+	if d.WorkerType == "" {
+		if d.Kind == "cloud" {
+			d.WorkerType = "cloud-sandbox"
+		} else {
+			d.WorkerType = "personal-computer"
+		}
+	}
+	if d.WorkerType == "personal-computer" && d.RemoteAccess && d.AccessPolicy == (DeviceAccessPolicy{}) {
+		d.AccessPolicy = DeviceAccessPolicy{Desktop: true, Web: true, Mobile: true}
+		d.InheritAccess = false
+	}
+	if !d.InheritAccess && d.AccessPolicy == (DeviceAccessPolicy{}) {
+		d.InheritAccess = true
+	}
+	if d.ConfigMode == "" {
+		d.ConfigMode = "shared"
+	}
+	d.InheritModels = d.ConfigMode == "shared"
+	d.InheritMCP = d.ConfigMode == "shared"
+	d.InheritSkills = d.ConfigMode == "shared"
 	if d.CreatedAt.IsZero() {
 		d.CreatedAt = now
 	}
 	d.LastSeenAt = now
 	m.devices[d.ID] = d
 	return d, nil
+}
+
+func (m *Memory) SetDeviceConfigMode(id, userID, mode string) error {
+	if mode != "shared" && mode != "device" {
+		return fmt.Errorf("invalid config mode")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.devices[id]
+	if !ok || d.UserID != userID {
+		return ErrNotFound
+	}
+	d.ConfigMode = mode
+	d.InheritModels = mode == "shared"
+	d.InheritMCP = mode == "shared"
+	d.InheritSkills = mode == "shared"
+	m.devices[id] = d
+	return nil
+}
+
+func (m *Memory) SetDeviceConfigInheritance(id, userID string, models, mcp, skills bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.devices[id]
+	if !ok || d.UserID != userID {
+		return ErrNotFound
+	}
+	d.InheritModels, d.InheritMCP, d.InheritSkills = models, mcp, skills
+	if models && mcp && skills {
+		d.ConfigMode = "shared"
+	} else {
+		d.ConfigMode = "device"
+	}
+	m.devices[id] = d
+	return nil
+}
+
+func (m *Memory) SetDeviceDefaultModel(id, userID, model string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.devices[id]
+	if !ok || d.UserID != userID {
+		return ErrNotFound
+	}
+	d.DefaultModel = model
+	m.devices[id] = d
+	return nil
+}
+
+func (m *Memory) SetDeviceApprovalMode(id, userID, mode string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.devices[id]
+	if !ok || d.UserID != userID {
+		return ErrNotFound
+	}
+	d.ApprovalMode = mode
+	m.devices[id] = d
+	return nil
+}
+
+func (m *Memory) GetAccountAgentConfig(userID string) (AccountAgentConfig, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	cfg, ok := m.agentConfigs[userID]
+	if !ok {
+		return emptyAccountAgentConfig(), nil
+	}
+	return cfg, nil
+}
+
+func (m *Memory) SetAccountAgentConfig(userID string, config AccountAgentConfig) error {
+	if userID == "" {
+		return ErrNotFound
+	}
+	if !json.Valid(config.Models) || !json.Valid(config.MCP) || !json.Valid(config.Skills) {
+		return fmt.Errorf("invalid account agent config")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if config.ApprovalMode == "" {
+		config.ApprovalMode = "standard"
+	}
+	m.agentConfigs[userID] = config
+	return nil
+}
+
+func (m *Memory) SetDeviceRemoteAccess(id, userID string, enabled bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	device, ok := m.devices[id]
+	if !ok || device.UserID != userID {
+		return ErrNotFound
+	}
+	if device.WorkerType != "personal-computer" {
+		return fmt.Errorf("remote access can only be toggled for a personal computer")
+	}
+	device.RemoteAccess = enabled
+	device.AccessPolicy.Web = enabled
+	device.AccessPolicy.Mobile = enabled
+	device.InheritAccess = false
+	m.devices[id] = device
+	return nil
+}
+
+func (m *Memory) SetDeviceAccessPolicy(id, userID string, inherit bool, policy DeviceAccessPolicy) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	device, ok := m.devices[id]
+	if !ok || device.UserID != userID {
+		return ErrNotFound
+	}
+	device.InheritAccess = inherit
+	device.AccessPolicy = policy
+	device.RemoteAccess = policy.Web || policy.Mobile
+	m.devices[id] = device
+	return nil
+}
+
+func (m *Memory) GetAccountDeviceAccess(userID string) (AccountDeviceAccess, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if access, ok := m.deviceAccess[userID]; ok {
+		return access, nil
+	}
+	return DefaultAccountDeviceAccess(), nil
+}
+
+func (m *Memory) SetAccountDeviceAccess(userID string, access AccountDeviceAccess) error {
+	if userID == "" {
+		return ErrNotFound
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.deviceAccess[userID] = access
+	return nil
 }
 
 func (m *Memory) ListDevices(userID string) ([]Device, error) {
@@ -98,9 +259,59 @@ func (m *Memory) ListDevices(userID string) ([]Device, error) {
 	for _, d := range m.devices {
 		if d.UserID == userID {
 			out = append(out, d)
+			continue
+		}
+		if _, ok := m.shares[d.ID][userID]; ok {
+			d.IsShared = true
+			out = append(out, d)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].LastSeenAt.After(out[j].LastSeenAt) })
+	return out, nil
+}
+
+func (m *Memory) ShareDevice(id, ownerID, recipientID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.devices[id]
+	if !ok || d.UserID != ownerID {
+		return ErrNotFound
+	}
+	if recipientID == "" || recipientID == ownerID {
+		return fmt.Errorf("recipient must be another user")
+	}
+	if m.shares[id] == nil {
+		m.shares[id] = make(map[string]DeviceShare)
+	}
+	m.shares[id][recipientID] = DeviceShare{DeviceID: id, UserID: recipientID, CreatedAt: time.Now()}
+	return nil
+}
+
+func (m *Memory) UnshareDevice(id, ownerID, recipientID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.devices[id]
+	if !ok || d.UserID != ownerID {
+		return ErrNotFound
+	}
+	if _, exists := m.shares[id][recipientID]; !exists {
+		return ErrNotFound
+	}
+	delete(m.shares[id], recipientID)
+	return nil
+}
+
+func (m *Memory) ListDeviceShares(id, ownerID string) ([]DeviceShare, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	d, ok := m.devices[id]
+	if !ok || d.UserID != ownerID {
+		return nil, ErrNotFound
+	}
+	out := make([]DeviceShare, 0, len(m.shares[id]))
+	for _, share := range m.shares[id] {
+		out = append(out, share)
+	}
 	return out, nil
 }
 
@@ -149,6 +360,7 @@ func (m *Memory) DeleteDevice(id, userID string) error {
 		return ErrNotFound
 	}
 	delete(m.devices, id)
+	delete(m.shares, id)
 	return nil
 }
 

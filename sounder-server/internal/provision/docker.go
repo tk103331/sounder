@@ -3,17 +3,23 @@ package provision
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
 
 // ErrNotConfigured 表示当前没有配置 provisioner。
 var ErrNotConfigured = errors.New("provisioning not configured")
+
+const dockerAPIVersion = "1.44"
 
 // Docker 通过 Docker Engine API（unix socket）创建 Worker 容器。
 // 不依赖 docker CLI，因此服务端镜像里不需要装 docker。
@@ -25,6 +31,81 @@ type Docker struct {
 	MaxSessions  int
 	DefaultModel string
 	client       *http.Client
+}
+
+// StartRemoteDesktop returns the Worker container that hosts Kasm. The browser
+// reaches it only through the authenticated control-plane proxy.
+func (d *Docker) StartRemoteDesktop(ctx context.Context, workerID string) (string, string, error) {
+	workerName := containerName(workerID)
+	var info struct {
+		Config struct {
+			Env []string `json:"Env"`
+		} `json:"Config"`
+	}
+	if err := d.do(ctx, http.MethodGet, "/v"+dockerAPIVersion+"/containers/"+workerName+"/json", nil, &info); err != nil {
+		return "", "", errors.New("worker container is not available")
+	}
+	if exists, running := d.containerState(ctx, workerName); !exists || !running {
+		return "", "", errors.New("worker container is not running")
+	}
+	password := ""
+	for _, item := range info.Config.Env {
+		if strings.HasPrefix(item, "VNC_PW=") {
+			password = strings.TrimPrefix(item, "VNC_PW=")
+			break
+		}
+	}
+	if password == "" {
+		return "", "", errors.New("worker image does not have an embedded Kasm desktop credential")
+	}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+	client := &http.Client{Transport: transport, Timeout: 2 * time.Second}
+	deadline := time.NewTimer(45 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+workerName+":6901/", nil)
+		if err == nil {
+			resp, requestErr := client.Do(req)
+			if requestErr == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode < http.StatusInternalServerError {
+					return workerName, password, nil
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return "", "", ctx.Err()
+		case <-deadline.C:
+			return "", "", errors.New("Kasm desktop did not become ready")
+		case <-ticker.C:
+		}
+	}
+}
+
+func (d *Docker) StopRemoteDesktop(context.Context, string) error { return nil }
+
+func (d *Docker) serverNetwork(ctx context.Context) (string, error) {
+	containerID, err := os.Hostname()
+	if err != nil || containerID == "" {
+		return "", errors.New("cannot identify control-plane container")
+	}
+	var info struct {
+		NetworkSettings struct {
+			Networks map[string]json.RawMessage `json:"Networks"`
+		} `json:"NetworkSettings"`
+	}
+	if err := d.do(ctx, http.MethodGet, "/v"+dockerAPIVersion+"/containers/"+containerID+"/json", nil, &info); err != nil {
+		return "", err
+	}
+	for name := range info.NetworkSettings.Networks {
+		if name != "bridge" && name != "host" && name != "none" {
+			return name, nil
+		}
+	}
+	return "", errors.New("control plane is not attached to a user-defined Docker network")
 }
 
 // NewDocker 构造 provisioner；host 形如 unix:///var/run/docker.sock。
@@ -80,12 +161,18 @@ type dockerContainerConfig struct {
 	Env        []string `json:"Env"`
 	HostConfig struct {
 		Binds         []string `json:"Binds"`
+		NetworkMode   string   `json:"NetworkMode"`
 		NanoCPUs      int64    `json:"NanoCpus"`
 		Memory        int64    `json:"Memory"`
 		RestartPolicy struct {
 			Name string `json:"Name"`
 		} `json:"RestartPolicy"`
 	} `json:"HostConfig"`
+	NetworkingConfig struct {
+		EndpointsConfig map[string]struct {
+			Aliases []string `json:"Aliases"`
+		} `json:"EndpointsConfig"`
+	} `json:"NetworkingConfig"`
 }
 
 func (d *Docker) workerArgs(req Request) []string {
@@ -131,7 +218,11 @@ func (d *Docker) Create(ctx context.Context, req Request) (Result, error) {
 	}
 
 	cfg := dockerContainerConfig{Image: image, Cmd: d.workerArgs(req)}
-	cfg.Env = append(cfg.Env, "PIG_HOME=/data", "HOME=/home/pig")
+	kasmPassword := make([]byte, 24)
+	if _, err := rand.Read(kasmPassword); err != nil {
+		return Result{}, fmt.Errorf("create desktop credential: %w", err)
+	}
+	cfg.Env = append(cfg.Env, "PIG_HOME=/data", "VNC_PW="+hex.EncodeToString(kasmPassword))
 	for k, v := range req.Env {
 		if v != "" {
 			cfg.Env = append(cfg.Env, k+"="+v)
@@ -140,6 +231,12 @@ func (d *Docker) Create(ctx context.Context, req Request) (Result, error) {
 	// sandbox 靠挂载目录持久化；computer 的状态在容器文件系统里，提交成镜像。
 	if form == FormSandbox {
 		cfg.HostConfig.Binds = []string{volumeName(id) + ":/data"}
+	}
+	if network, err := d.serverNetwork(ctx); err == nil {
+		cfg.HostConfig.NetworkMode = network
+		cfg.NetworkingConfig.EndpointsConfig = map[string]struct {
+			Aliases []string `json:"Aliases"`
+		}{network: {Aliases: []string{containerName(id)}}}
 	}
 	if req.CPU > 0 {
 		cfg.HostConfig.NanoCPUs = int64(req.CPU) * 1_000_000_000
@@ -160,10 +257,10 @@ func (d *Docker) Create(ctx context.Context, req Request) (Result, error) {
 		ID string `json:"Id"`
 	}
 	name := containerName(id)
-	if err := d.do(ctx, http.MethodPost, "/v1.41/containers/create?name="+name, body, &created); err != nil {
+	if err := d.do(ctx, http.MethodPost, "/v"+dockerAPIVersion+"/containers/create?name="+name+"&platform=linux%2Famd64", body, &created); err != nil {
 		return Result{}, err
 	}
-	if err := d.do(ctx, http.MethodPost, "/v1.41/containers/"+created.ID+"/start", nil, nil); err != nil {
+	if err := d.do(ctx, http.MethodPost, "/v"+dockerAPIVersion+"/containers/"+created.ID+"/start", nil, nil); err != nil {
 		_ = d.removeContainer(ctx, id, false)
 		return Result{}, err
 	}
@@ -184,7 +281,7 @@ func (d *Docker) Start(ctx context.Context, req Request) error {
 			if running {
 				return nil
 			}
-			return d.do(ctx, http.MethodPost, "/v1.41/containers/"+containerName(req.DeviceID)+"/start", nil, nil)
+			return d.do(ctx, http.MethodPost, "/v"+dockerAPIVersion+"/containers/"+containerName(req.DeviceID)+"/start", nil, nil)
 		}
 	}
 	// sandbox 常态 & computer 容器丢失：按参数（重新）创建，computer 会自动用已提交镜像。
@@ -204,9 +301,9 @@ func (d *Docker) Stop(ctx context.Context, workerID string, form Form) error {
 		// 先提交，保证镜像里有最新状态；提交失败不影响关机。
 		repo := committedImage(workerID)
 		_ = d.do(ctx, http.MethodPost,
-			"/v1.41/commit?container="+name+"&repo="+repo+"&tag=latest", nil, nil)
+			"/v"+dockerAPIVersion+"/commit?container="+name+"&repo="+repo+"&tag=latest", nil, nil)
 		if exists, running := d.containerState(ctx, name); exists && running {
-			return d.do(ctx, http.MethodPost, "/v1.41/containers/"+name+"/stop?t=15", nil, nil)
+			return d.do(ctx, http.MethodPost, "/v"+dockerAPIVersion+"/containers/"+name+"/stop?t=15", nil, nil)
 		}
 		return nil
 	}
@@ -218,9 +315,17 @@ func (d *Docker) Delete(ctx context.Context, workerID string) error {
 	if !d.Enabled() {
 		return nil
 	}
-	_ = d.removeContainer(ctx, workerID, true)
-	_ = d.do(ctx, http.MethodDelete, "/v1.41/volumes/"+volumeName(workerID)+"?force=1", nil, nil)
-	_ = d.do(ctx, http.MethodDelete, "/v1.41/images/"+committedImage(workerID)+":latest?force=1", nil, nil)
+	if err := d.removeContainer(ctx, workerID, true); err != nil {
+		return err
+	}
+	for _, path := range []string{
+		"/v" + dockerAPIVersion + "/volumes/" + volumeName(workerID) + "?force=1",
+		"/v" + dockerAPIVersion + "/images/" + committedImage(workerID) + ":latest?force=1",
+	} {
+		if err := d.do(ctx, http.MethodDelete, path, nil, nil); err != nil && !strings.Contains(err.Error(), "404 Not Found") {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -230,7 +335,7 @@ func (d *Docker) removeContainer(ctx context.Context, workerID string, removeVol
 		vol = "1"
 	}
 	err := d.do(ctx, http.MethodDelete,
-		"/v1.41/containers/"+containerName(workerID)+"?force=1&v="+vol, nil, nil)
+		"/v"+dockerAPIVersion+"/containers/"+containerName(workerID)+"?force=1&v="+vol, nil, nil)
 	if err != nil && strings.Contains(strings.ToLower(err.Error()), "no such container") {
 		return nil
 	}
@@ -243,14 +348,14 @@ func (d *Docker) containerState(ctx context.Context, name string) (exists, runni
 			Running bool `json:"Running"`
 		} `json:"State"`
 	}
-	if err := d.do(ctx, http.MethodGet, "/v1.41/containers/"+name+"/json", nil, &info); err != nil {
+	if err := d.do(ctx, http.MethodGet, "/v"+dockerAPIVersion+"/containers/"+name+"/json", nil, &info); err != nil {
 		return false, false
 	}
 	return true, info.State.Running
 }
 
 func (d *Docker) imageExists(ctx context.Context, repo string) (bool, error) {
-	err := d.do(ctx, http.MethodGet, "/v1.41/images/"+repo+":latest/json", nil, nil)
+	err := d.do(ctx, http.MethodGet, "/v"+dockerAPIVersion+"/images/"+repo+":latest/json", nil, nil)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "no such image") {
 			return false, nil

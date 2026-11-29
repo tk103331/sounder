@@ -7,6 +7,68 @@ x-logging: &logging
     max-file: "3"
 
 services:
+  sounder-demo:
+    profiles: ["demo"]
+    build:
+      context: .
+      dockerfile: sounder-demo/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    environment:
+      SOUNDER_TOKEN: ${DEMO_SOUNDER_TOKEN:-demo-token}
+      SOUNDER_WORKER_SECRET: ${DEMO_SOUNDER_WORKER_SECRET:-demo-worker-secret}
+      SOUNDER_PUBLIC_GATEWAY: ${DEMO_PUBLIC_GATEWAY:-ws://localhost:9090/v1/tunnel}
+      SOUNDER_PUBLIC_URL: ${DEMO_PUBLIC_URL:-http://localhost:8000}
+      SOUNDER_PROVISIONER: ${DEMO_PROVISIONER:-docker}
+      SOUNDER_WORKER_IMAGE: ${DEMO_WORKER_IMAGE:-sounder-sounder-demo-worker:latest}
+      SOUNDER_PROVISIONER_GATEWAY: ${DEMO_PROVISIONER_GATEWAY:-ws://sounder-demo:9090/v1/tunnel}
+      SOUNDER_PROVISIONER_CONTROL_PLANE: ${DEMO_PROVISIONER_CONTROL_PLANE:-http://sounder-demo:8000}
+      SOUNDER_DEMO_ACCOUNT_EMAIL: ${DEMO_ACCOUNT_EMAIL:-demo@sounder.local}
+      SOUNDER_DEMO_ACCOUNT_PASSWORD: ${DEMO_ACCOUNT_PASSWORD:?set DEMO_ACCOUNT_PASSWORD in .env}
+      SOUNDER_DEMO_DB: /data/sounder-demo.sqlite
+    ports:
+      - "${DEMO_SERVER_PORT:-8000}:8000"
+      - "${DEMO_GATEWAY_PORT:-9090}:9090"
+    volumes:
+      - demodata:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add:
+      - "${DOCKER_GID:-107}"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  sounder-demo-worker:
+    profiles: ["demo"]
+    container_name: sounder-worker-demo-worker
+    build:
+      context: ./sounder-worker
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    command:
+      - "-addr=0.0.0.0:8080"
+      - "-data=/data"
+      - "-model=${DEMO_WORKER_MODEL:-}"
+      - "-gateway=ws://sounder-demo:9090/v1/tunnel"
+      - "-gateway-token=${DEMO_SOUNDER_TOKEN:-demo-token}"
+      - "-worker-id=demo-worker"
+      - "-worker-kind=cloud"
+      - "-archive=false"
+    environment:
+      MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}
+      MINIMAX_CN_API_KEY: ${MINIMAX_CN_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - demoworkerdata:/data
+    depends_on:
+      sounder-demo:
+        condition: service_healthy
+    logging: *logging
+
   sounder-postgres:
     image: postgres:16-alpine
     environment:
@@ -65,13 +127,20 @@ services:
     environment:
       MINIO_USER: ${MINIO_USER:-sounder}
       MINIO_PASSWORD: ${MINIO_PASSWORD:-minioadmin}
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://sounder-minio:9000 $${MINIO_USER} $${MINIO_PASSWORD} &&
-      mc mb -p local/sounder || true &&
-      mc anonymous set none local/sounder || true &&
-      echo 'bucket ready: sounder'
-      "
+      MINIO_READ_USER: ${MINIO_READ_USER:-sounder-reader}
+      MINIO_READ_PASSWORD: ${MINIO_READ_PASSWORD:-minio-reader-dev}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mc alias set local http://sounder-minio:9000 "$${MINIO_USER}" "$${MINIO_PASSWORD}"
+        mc mb -p local/sounder || true
+        mc anonymous set none local/sounder || true
+        cat > /tmp/archive-read-policy.json <<'POLICY'
+        {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::sounder/workers/*"]}]}
+        POLICY
+        mc admin policy create local sounder-archive-read /tmp/archive-read-policy.json || true
+        mc admin user add local "$${MINIO_READ_USER}" "$${MINIO_READ_PASSWORD}" || true
+        mc admin policy attach local sounder-archive-read --user "$${MINIO_READ_USER}"
     logging: *logging
 
   sounder-gateway:
@@ -85,13 +154,27 @@ services:
       - "-token=${SOUNDER_TOKEN:-dev-token}"
       - "-worker-secret=${SOUNDER_WORKER_SECRET:-dev-worker-secret}"
       - "-stale=90s"
+      - "-redis=sounder-redis:6379"
+      - "-dsn=postgres://sounder:${POSTGRES_PASSWORD:-sounder}@sounder-postgres:5432/sounder?sslmode=disable"
+    environment:
+      MINIO_ENDPOINT: http://sounder-minio:9000
+      MINIO_BUCKET: sounder
+      MINIO_ROOT_USER: ${MINIO_USER:-sounder}
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:-minioadmin}
     ports:
       - "${GATEWAY_PORT:-9090}:9090"
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:9090/healthz"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:9090/readyz"]
       interval: 5s
       timeout: 3s
       retries: 20
+    depends_on:
+      sounder-redis:
+        condition: service_healthy
+      sounder-postgres:
+        condition: service_healthy
+      sounder-minio-init:
+        condition: service_completed_successfully
     logging: *logging
 
   sounder-server:
@@ -130,6 +213,10 @@ services:
       - "-smtp-pass=${SOUNDER_SMTP_PASS:-}"
       - "-smtp-from=${SOUNDER_SMTP_FROM:-no-reply@sounder.local}"
     environment:
+      MINIO_ENDPOINT: http://sounder-minio:9000
+      MINIO_BUCKET: sounder
+      MINIO_READ_ACCESS_KEY: ${MINIO_READ_USER:-sounder-reader}
+      MINIO_READ_SECRET_KEY: ${MINIO_READ_PASSWORD:-minio-reader-dev}
       MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}
       MINIMAX_CN_API_KEY: ${MINIMAX_CN_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -227,4 +314,6 @@ volumes:
   pgdata:
   redisdata:
   miniodata:
+  demodata:
+  demoworkerdata:
   workerdata:

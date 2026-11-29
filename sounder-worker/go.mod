@@ -4,6 +4,7 @@ go 1.27.0
 
 require (
 	github.com/MichaelKinsy/PiG v0.7.0
+	github.com/creack/pty v1.1.24
 	github.com/gorilla/websocket v1.5.3
 )
 

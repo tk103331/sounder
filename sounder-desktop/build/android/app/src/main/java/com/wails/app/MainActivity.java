@@ -23,6 +23,7 @@ import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.util.Log;
 import android.webkit.ConsoleMessage;
+import android.webkit.CookieManager;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebChromeClient.FileChooserParams;
@@ -155,11 +156,19 @@ public class MainActivity extends AppCompatActivity {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
-        // Debug 构建允许 http://（模拟器 10.0.2.2、局域网）方便本地联调；
-        // Release 仍强制 HTTPS，避免生产环境降级。
-        settings.setMixedContentMode(BuildConfig.DEBUG
-                ? WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                : WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        // The app is served from the secure WebViewAssetLoader origin, while
+        // users may configure an HTTP server endpoint. Allow that explicitly
+        // configured API URL in both debug and release builds.
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        CookieManager cookieManager = CookieManager.getInstance();
+        cookieManager.setAcceptCookie(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            // The bundled app is hosted at wails.localhost while a user's
+            // remote desktop runs in an iframe on their configured server.
+            // Accept that iframe's short lived desktop ticket cookie so its
+            // stylesheets, scripts, images and WebSocket can load.
+            cookieManager.setAcceptThirdPartyCookies(webView, true);
+        }
 
         // Enable debugging in debug builds
         if (DEBUG) {

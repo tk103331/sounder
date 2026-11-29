@@ -40,6 +40,12 @@ spec:
             - "-token=$(SOUNDER_TOKEN)"
             - "-worker-secret=$(SOUNDER_WORKER_SECRET)"
             - "-stale=90s"
+            - "-redis=$(REDIS_ADDR)"
+            - "-dsn=postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(POSTGRES_HOST):5432/$(POSTGRES_DB)?sslmode=disable"
+            - "-minio-endpoint=$(MINIO_ENDPOINT)"
+            - "-minio-bucket=$(MINIO_BUCKET)"
+          envFrom:
+            - configMapRef: { name: sounder-config }
           env:
             - name: SOUNDER_TOKEN
               valueFrom:
@@ -47,6 +53,19 @@ spec:
             - name: SOUNDER_WORKER_SECRET
               valueFrom:
                 secretKeyRef: { name: sounder-secrets, key: SOUNDER_WORKER_SECRET }
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: sounder-secrets, key: POSTGRES_PASSWORD }
+            - name: MINIO_ENDPOINT
+              value: "http://sounder-minio:9000"
+            - name: MINIO_BUCKET
+              value: "sounder"
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef: { name: sounder-secrets, key: MINIO_ROOT_USER }
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: sounder-secrets, key: MINIO_ROOT_PASSWORD }
           ports:
             - containerPort: 9090
           securityContext:
@@ -55,10 +74,10 @@ spec:
             capabilities:
               drop: ["ALL"]
           resources:
-            requests: { cpu: "100m", memory: "128Mi" }
+            requests: { cpu: "150m", memory: "192Mi" }
             limits: { cpu: "500m", memory: "512Mi" }
           readinessProbe:
-            httpGet: { path: /healthz, port: 9090 }
+            httpGet: { path: /readyz, port: 9090 }
             initialDelaySeconds: 3
             periodSeconds: 5
           livenessProbe:

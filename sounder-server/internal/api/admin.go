@@ -220,6 +220,30 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "不能删除自己")
 		return
 	}
+	if _, err := s.authStore.GetUser(id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "user not found")
+		} else {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	devices, err := s.store.ListDevices(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if s.prov != nil && s.prov.Enabled() {
+		for _, device := range devices {
+			if device.UserID != id || device.Kind != "cloud" {
+				continue
+			}
+			if err := s.prov.Delete(r.Context(), device.WorkerID); err != nil {
+				writeErr(w, http.StatusBadGateway, "user deletion stopped; failed to remove cloud device "+device.Name+": "+err.Error())
+				return
+			}
+		}
+	}
 	if err := s.store.DeleteByOwner(id); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

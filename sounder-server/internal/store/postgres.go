@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"time"
@@ -129,10 +130,10 @@ func (p *Postgres) UpdateState(id, state string) error {
 	return nil
 }
 
-func (p *Postgres) Delete(id string) error {
-	res, err := p.db.Exec(`DELETE FROM sessions WHERE id = $1`, id)
+func (p *Postgres) UpdateModel(id, model string) error {
+	res, err := p.db.Exec(`UPDATE sessions SET model = $2, updated_at = now() WHERE id = $1`, id, model)
 	if err != nil {
-		return fmt.Errorf("delete session: %w", err)
+		return fmt.Errorf("update session model: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
@@ -140,18 +141,54 @@ func (p *Postgres) Delete(id string) error {
 	return nil
 }
 
-func (p *Postgres) DeleteByWorker(workerID, ownerID string) error {
-	_, err := p.db.Exec(
-		`DELETE FROM sessions WHERE worker_id = $1 AND ($2 = '' OR owner_id = $2)`, workerID, ownerID)
+func (p *Postgres) Delete(id string) error {
+	tx, err := p.db.Begin()
 	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM session_turns WHERE session_id=$1`, id); err != nil {
+		return fmt.Errorf("delete session turns: %w", err)
+	}
+	res, err := tx.Exec(`DELETE FROM sessions WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("delete session: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit()
+}
+
+func (p *Postgres) DeleteByWorker(workerID, ownerID string) error {
+	tx, err := p.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM session_turns WHERE worker_id=$1 AND session_id IN (
+ SELECT id FROM sessions WHERE worker_id=$1 AND ($2='' OR owner_id=$2))`, workerID, ownerID); err != nil {
+		return fmt.Errorf("delete worker session turns: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM sessions WHERE worker_id=$1 AND ($2='' OR owner_id=$2)`, workerID, ownerID); err != nil {
 		return fmt.Errorf("delete sessions by worker: %w", err)
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (p *Postgres) DeleteByOwner(ownerID string) error {
-	_, err := p.db.Exec(`DELETE FROM sessions WHERE owner_id = $1`, ownerID)
-	return err
+	tx, err := p.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM session_turns WHERE session_id IN (SELECT id FROM sessions WHERE owner_id=$1)`, ownerID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM sessions WHERE owner_id=$1`, ownerID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (p *Postgres) ListByState(state string) []Session {
@@ -172,4 +209,94 @@ func (p *Postgres) ListByState(state string) []Session {
 		out = append(out, s)
 	}
 	return out
+}
+
+func (p *Postgres) ListRecentSessionTurns(ctx context.Context, sessionID string, limit int) ([]SessionTurn, error) {
+	if limit < 1 {
+		return []SessionTurn{}, nil
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	rows, err := p.db.QueryContext(ctx, `SELECT worker_id,session_id,turn_id,turn_no,status,started_at,completed_at,
+ user_input,final_output,model,input_tokens,output_tokens,total_tokens,cache_read_tokens,cache_write_tokens,
+ token_usage_status,message_count,tool_call_count,model_call_count,archive_key,archive_size,archive_checksum,
+ archive_format_version,archived_at
+FROM session_turns WHERE session_id=$1 AND status='archived' ORDER BY turn_no DESC LIMIT $2`, sessionID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query session turns: %w", err)
+	}
+	defer rows.Close()
+	turns := make([]SessionTurn, 0, limit)
+	for rows.Next() {
+		var turn SessionTurn
+		var input, output, total, cacheRead, cacheWrite sql.NullInt64
+		if err := rows.Scan(&turn.WorkerID, &turn.SessionID, &turn.TurnID, &turn.TurnNo, &turn.Status,
+			&turn.StartedAt, &turn.CompletedAt, &turn.UserInput, &turn.FinalOutput, &turn.Model,
+			&input, &output, &total, &cacheRead, &cacheWrite, &turn.TokenUsageStatus,
+			&turn.MessageCount, &turn.ToolCallCount, &turn.ModelCallCount, &turn.ArchiveKey,
+			&turn.ArchiveSize, &turn.ArchiveChecksum, &turn.ArchiveFormatVersion, &turn.ArchivedAt); err != nil {
+			return nil, fmt.Errorf("scan session turn: %w", err)
+		}
+		turn.InputTokens = nullableInt64(input)
+		turn.OutputTokens = nullableInt64(output)
+		turn.TotalTokens = nullableInt64(total)
+		turn.CacheReadTokens = nullableInt64(cacheRead)
+		turn.CacheWriteTokens = nullableInt64(cacheWrite)
+		turns = append(turns, turn)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate session turns: %w", err)
+	}
+	return turns, nil
+}
+
+func (p *Postgres) ListRecentSessionTurnsByMessageCount(ctx context.Context, sessionID string, messageLimit int) ([]SessionTurn, error) {
+	if messageLimit < 1 {
+		return []SessionTurn{}, nil
+	}
+	if messageLimit > 10000 {
+		messageLimit = 10000
+	}
+	rows, err := p.db.QueryContext(ctx, `WITH recent AS (
+ SELECT *, SUM(message_count) OVER (ORDER BY turn_no DESC ROWS UNBOUNDED PRECEDING) AS messages_through_turn
+ FROM session_turns WHERE session_id=$1 AND status='archived'
+)
+SELECT worker_id,session_id,turn_id,turn_no,status,started_at,completed_at,user_input,final_output,model,
+ input_tokens,output_tokens,total_tokens,cache_read_tokens,cache_write_tokens,token_usage_status,
+ message_count,tool_call_count,model_call_count,archive_key,archive_size,archive_checksum,archive_format_version,archived_at
+FROM recent WHERE messages_through_turn-message_count < $2 ORDER BY turn_no DESC`, sessionID, messageLimit)
+	if err != nil {
+		return nil, fmt.Errorf("query recent session turns by message count: %w", err)
+	}
+	defer rows.Close()
+	turns := make([]SessionTurn, 0)
+	for rows.Next() {
+		var turn SessionTurn
+		var input, output, total, cacheRead, cacheWrite sql.NullInt64
+		if err := rows.Scan(&turn.WorkerID, &turn.SessionID, &turn.TurnID, &turn.TurnNo, &turn.Status,
+			&turn.StartedAt, &turn.CompletedAt, &turn.UserInput, &turn.FinalOutput, &turn.Model,
+			&input, &output, &total, &cacheRead, &cacheWrite, &turn.TokenUsageStatus,
+			&turn.MessageCount, &turn.ToolCallCount, &turn.ModelCallCount, &turn.ArchiveKey,
+			&turn.ArchiveSize, &turn.ArchiveChecksum, &turn.ArchiveFormatVersion, &turn.ArchivedAt); err != nil {
+			return nil, fmt.Errorf("scan recent session turn: %w", err)
+		}
+		turn.InputTokens = nullableInt64(input)
+		turn.OutputTokens = nullableInt64(output)
+		turn.TotalTokens = nullableInt64(total)
+		turn.CacheReadTokens = nullableInt64(cacheRead)
+		turn.CacheWriteTokens = nullableInt64(cacheWrite)
+		turns = append(turns, turn)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate recent session turns: %w", err)
+	}
+	return turns, nil
+}
+
+func nullableInt64(value sql.NullInt64) *int64 {
+	if !value.Valid {
+		return nil
+	}
+	return &value.Int64
 }

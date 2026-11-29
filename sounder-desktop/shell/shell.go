@@ -21,6 +21,7 @@ import (
 
 type Endpoint struct {
 	BaseURL  string `json:"baseUrl"`
+	ProxyURL string `json:"proxyUrl,omitempty"`
 	Token    string `json:"token"`
 	Mode     string `json:"mode"` // container | process
 	DeviceID string `json:"deviceId,omitempty"`
@@ -32,7 +33,7 @@ type Runner interface {
 }
 
 type Config struct {
-	Mode      string // container | process
+	Mode      string // legacy option; local computer always uses the native worker
 	Image     string // 云端同 digest
 	Binary    string // process 模式的 sounder-worker 路径
 	DataDir   string
@@ -64,7 +65,7 @@ type Service struct {
 
 func New(cfg Config) *Service {
 	if cfg.Mode == "" {
-		cfg.Mode = "container"
+		cfg.Mode = "process"
 	}
 	if cfg.Image == "" {
 		cfg.Image = "ghcr.io/getsounder/sounder-worker:dev"
@@ -73,8 +74,11 @@ func New(cfg Config) *Service {
 		cfg.Container = "sounder-desktop"
 	}
 	if cfg.DataDir == "" {
-		home, _ := os.UserHomeDir()
-		cfg.DataDir = filepath.Join(home, "Library", "Application Support", "Sounder")
+		root, err := os.UserConfigDir()
+		if err != nil {
+			root, _ = os.UserHomeDir()
+		}
+		cfg.DataDir = filepath.Join(root, "Sounder")
 	}
 	return &Service{cfg: cfg, devices: make(map[string]*deviceRuntime)}
 }
@@ -108,7 +112,7 @@ func (s *Service) OpenPath(path string) error {
 }
 
 // StartWorker 启动（必要时创建）默认设备，返回它的访问地址。
-// 兼容旧调用方：不指定设备时总是用列表里的第一台。
+// 不指定设备时始终启动客户端所在操作系统的本地电脑。
 func (s *Service) StartWorker(workspace string) (Endpoint, error) {
 	s.mu.Lock()
 	if s.ep.BaseURL != "" {
@@ -128,14 +132,23 @@ func (s *Service) StartWorker(workspace string) (Endpoint, error) {
 		s.mu.Unlock()
 		return Endpoint{}, err
 	}
-	first := s.order[0]
-	d := s.devices[first]
-	dev, err := s.startDeviceLocked(d)
+	var d *deviceRuntime
+	for _, id := range s.order {
+		if s.devices[id].WorkerType == "local-computer" {
+			d = s.devices[id]
+			break
+		}
+	}
+	if d == nil {
+		s.mu.Unlock()
+		return Endpoint{}, fmt.Errorf("local computer unavailable")
+	}
+	_, err := s.startDeviceLocked(d)
 	if err != nil {
 		s.mu.Unlock()
 		return Endpoint{}, err
 	}
-	ep := Endpoint{BaseURL: dev.BaseURL, Token: dev.Token, Mode: s.cfg.Mode, DeviceID: dev.ID}
+	ep := s.ep
 	s.mu.Unlock()
 	return ep, nil
 }
@@ -147,7 +160,11 @@ func (s *Service) StopWorker() error {
 	var firstErr error
 	for _, id := range s.order {
 		d := s.devices[id]
-		if d == nil || d.runner == nil {
+		if d == nil {
+			continue
+		}
+		_ = stopRemoteDesktop(d)
+		if d.runner == nil {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -188,6 +205,8 @@ func (c *ContainerRunner) Start(ctx context.Context, workspace string) (Endpoint
 	args := []string{
 		"run", "-d", "--name", c.Container,
 		"-p", "127.0.0.1::8080",
+		"-p", "127.0.0.1::3128",
+		"-p", "127.0.0.1::6901",
 		"-v", workspace + ":/workspace",
 		"-e", "PIG_HOME=/data",
 	}
@@ -205,7 +224,7 @@ func (c *ContainerRunner) Start(ctx context.Context, workspace string) (Endpoint
 		}
 	}
 	args = append(args, c.Image,
-		"-addr=0.0.0.0:8080", "-data=/data", "-token="+token, "-max=4")
+		"-addr=0.0.0.0:8080", "-proxy-addr=0.0.0.0:3128", "-data=/data", "-token="+token, "-max=4")
 	if c.Model != "" {
 		// Worker 只认 -model flag；仅在 docker run 的 -e 里设置环境变量不会生效。
 		args = append(args, "-model="+c.Model)
@@ -229,6 +248,16 @@ func (c *ContainerRunner) Start(ctx context.Context, workspace string) (Endpoint
 	base := "http://127.0.0.1:" + addr[idx+1:]
 
 	ep := Endpoint{BaseURL: base, Token: token, Mode: "container"}
+	proxyOut, err := exec.CommandContext(ctx, "docker", "port", c.Container, "3128/tcp").Output()
+	if err == nil {
+		proxyAddr := strings.TrimSpace(strings.Split(string(proxyOut), "\n")[0])
+		if proxyAddr != "" {
+			idx := strings.LastIndex(proxyAddr, ":")
+			if idx >= 0 {
+				ep.ProxyURL = "http://127.0.0.1:" + proxyAddr[idx+1:]
+			}
+		}
+	}
 	if err := waitHealthy(ctx, ep); err != nil {
 		return Endpoint{}, err
 	}
@@ -247,19 +276,26 @@ type ProcessRunner struct {
 	Model   string
 	Extra   []string
 	cmd     *exec.Cmd
+	done    chan struct{}
 }
 
 func (p *ProcessRunner) Start(ctx context.Context, workspace string) (Endpoint, error) {
-	if p.Binary == "" {
-		return Endpoint{}, fmt.Errorf("process 模式需要 -worker 二进制路径")
-	}
-
-	args := []string{"-addr=127.0.0.1:0", "-data=" + p.DataDir, "-max=4"}
+	args := []string{"-addr=127.0.0.1:0", "-proxy-addr=127.0.0.1:0", "-data=" + p.DataDir, "-max=4"}
 	if p.Model != "" {
 		args = append(args, "-model="+p.Model)
 	}
 	args = append(args, p.Extra...)
-	cmd := exec.CommandContext(ctx, p.Binary, args...)
+	binary := p.Binary
+	if binary == "" {
+		var err error
+		binary, err = os.Executable()
+		if err != nil {
+			return Endpoint{}, err
+		}
+		args = append([]string{"--sounder-worker"}, args...)
+	}
+	// The startup deadline must not become the worker's lifetime deadline.
+	cmd := exec.Command(binary, args...)
 	cmd.Dir = workspace
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -270,11 +306,21 @@ func (p *ProcessRunner) Start(ctx context.Context, workspace string) (Endpoint, 
 		return Endpoint{}, err
 	}
 	p.cmd = cmd
+	stopStartup := context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })
+	defer stopStartup()
+	started := false
+	defer func() {
+		if !started {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
 
 	// 等 READY {"addr":..., "token":...} 这一行。
 	type ready struct {
-		Addr  string `json:"addr"`
-		Token string `json:"token"`
+		Addr      string `json:"addr"`
+		Token     string `json:"token"`
+		ProxyAddr string `json:"proxyAddr"`
 	}
 	line, err := readReady(stdout)
 	if err != nil {
@@ -286,10 +332,20 @@ func (p *ProcessRunner) Start(ctx context.Context, workspace string) (Endpoint, 
 		return Endpoint{}, fmt.Errorf("解析 READY 失败: %w (%s)", err, line)
 	}
 
-	ep := Endpoint{BaseURL: "http://" + r.Addr, Token: r.Token, Mode: "process"}
+	ep := Endpoint{BaseURL: "http://" + r.Addr, ProxyURL: "http://" + r.ProxyAddr, Token: r.Token, Mode: "process"}
 	if err := waitHealthy(ctx, ep); err != nil {
 		return Endpoint{}, err
 	}
+	if !stopStartup() || ctx.Err() != nil {
+		return Endpoint{}, ctx.Err()
+	}
+	started = true
+	p.done = make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, stdout)
+		_ = cmd.Wait()
+		close(p.done)
+	}()
 	return ep, nil
 }
 
@@ -298,12 +354,11 @@ func (p *ProcessRunner) Stop(ctx context.Context) error {
 		return nil
 	}
 	_ = p.cmd.Process.Signal(os.Interrupt)
-	done := make(chan struct{})
-	go func() { _ = p.cmd.Wait(); close(done) }()
 	select {
-	case <-done:
+	case <-p.done:
 	case <-ctx.Done():
 		_ = p.cmd.Process.Kill()
+		<-p.done
 	}
 	return nil
 }

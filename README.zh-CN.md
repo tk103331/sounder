@@ -16,16 +16,17 @@ Web / 桌面 / Android
    sounder-server          会话编排、鉴权、事件转发
         │  RPC
         ▼
-  sounder-gateway          反向隧道 + Worker 注册表 + SSE 扇出
+  sounder-gateway          反向隧道 + Redis 协调/RPC 中继 + SSE 扇出
         │  WebSocket
         ▼
   sounder-worker           Go + PiG SDK，每个会话一个 Runtime
 ```
 
+Gateway 的 WebSocket 隧道由接入它的实例持有。Redis 共享 Worker 租约并中继跨实例 RPC，Redis Streams 用于实时事件分发和短期重放；Postgres 保存 Worker 状态、完整事件历史和轮次摘要。Gateway 多副本依赖这两个共享存储。Worker 通过 Gateway 的身份校验归档接口写入 PiG 会话 JSONL、每轮完整消息和任务计划；历史读取由 Server 校验会话权限后直接从 Postgres 与 MinIO 提供。Worker 不持有 MinIO 凭据。
+
 ## 为什么这样切
 
-- **Worker 可以随便扔。** 会话在 `kill -9` 之后还能继续，因为 PiG 把对话写成 append-only
-  的 JSONL；Worker 启动时 `Manager.Restore` 会把它重新打开。
+- **Worker 可以替换。** PiG 把对话写成 append-only JSONL；Worker 每轮对话后经 Gateway 归档，启动时通过 Gateway 恢复本地缺失的历史。
 - **桌面 Worker 在 NAT 后面。** 它主动连 Gateway，不需要开放任何入站端口。
 - **UI 只是瘦客户端。** Web、桌面、Android 共用同一份 HTML，唯一差别是 API 地址从哪来。
 
@@ -186,6 +187,7 @@ GHCR；`/v1/meta` 会返回版本号与当前存储实现。
 ## 文档
 
 - [架构与设计说明](pig-agent-cloud-architecture.md)
+- [远程桌面方案调研](docs/remote-desktop-design.md)
 - [用户体系调研：自建账号 + Google/GitHub 登录](docs/user-system.md)
 - [备份与恢复](docs/backup.md)
 - [Worker](sounder-worker/README.md)

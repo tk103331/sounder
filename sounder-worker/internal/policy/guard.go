@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -21,8 +22,11 @@ type Approver interface {
 // Guard 把"分级 → 路径校验 → 高危扫描 → 审批"串成一次判断。
 // 它不依赖 PiG：在工具包装器的 Execute 前调用 Before 即可。
 type Guard struct {
+	mu        sync.RWMutex
 	workspace string
 	approver  Approver
+	mode      string
+	planMode  atomic.Bool
 	tainted   atomic.Bool
 	seq       atomic.Uint64
 
@@ -31,11 +35,37 @@ type Guard struct {
 }
 
 func NewGuard(workspace string, approver Approver) *Guard {
-	return &Guard{workspace: workspace, approver: approver}
+	return &Guard{workspace: workspace, approver: approver, mode: ModeStandard}
 }
 
+const (
+	ModeStandard = "standard"
+	ModeConfirm  = "confirm-all"
+	ModeAutoSafe = "auto-safe"
+)
+
+func ValidApprovalMode(mode string) bool {
+	return mode == ModeStandard || mode == ModeConfirm || mode == ModeAutoSafe
+}
+
+func (g *Guard) SetApprovalMode(mode string) {
+	if !ValidApprovalMode(mode) {
+		mode = ModeStandard
+	}
+	g.mu.Lock()
+	g.mode = mode
+	g.mu.Unlock()
+}
+
+// SetPlanMode blocks every tool class except read-only inspection.
+func (g *Guard) SetPlanMode(enabled bool) { g.planMode.Store(enabled) }
+
 // SetApprover 允许在启动后再注入闸门（Actor 构造时通常还没有）。
-func (g *Guard) SetApprover(a Approver) { g.approver = a }
+func (g *Guard) SetApprover(a Approver) {
+	g.mu.Lock()
+	g.approver = a
+	g.mu.Unlock()
+}
 
 // MarkTainted 在读取不可信内容（issue / 网页 / 依赖 README / 日志）后置位。
 func (g *Guard) MarkTainted(v bool) { g.tainted.Store(v) }
@@ -46,6 +76,9 @@ func (g *Guard) Tainted() bool { return g.tainted.Load() }
 func (g *Guard) Before(ctx context.Context, sessionID, tool string, raw json.RawMessage) error {
 	args := Args(raw)
 	lv := Classify(tool)
+	if g.planMode.Load() && lv != L0Read {
+		return fmt.Errorf("%w: planning mode allows read-only tools; submit or approve the plan before making changes", ErrDenied)
+	}
 
 	// L1：写操作必须落在 workspace 内。
 	if lv == L1Write {
@@ -67,6 +100,17 @@ func (g *Guard) Before(ctx context.Context, sessionID, tool string, raw json.Raw
 	}
 
 	d := Decide(lv, g.tainted.Load())
+	g.mu.RLock()
+	mode := g.mode
+	g.mu.RUnlock()
+	switch mode {
+	case ModeConfirm:
+		d = Ask
+	case ModeAutoSafe:
+		if lv == L2Exec && !g.tainted.Load() {
+			d = Allow
+		}
+	}
 	if force {
 		d = Ask
 	}
@@ -78,9 +122,12 @@ func (g *Guard) Before(ctx context.Context, sessionID, tool string, raw json.Raw
 		return ErrDenied
 	}
 
-	if g.approver == nil {
+	g.mu.RLock()
+	approver := g.approver
+	g.mu.RUnlock()
+	if approver == nil {
 		// 需要审批但没挂闸门：宁可拒绝，不要静默放行。
-		return ErrDenied
+		return fmt.Errorf("%w: approval service unavailable", ErrDenied)
 	}
 
 	req := approval.Request{
@@ -95,11 +142,14 @@ func (g *Guard) Before(ctx context.Context, sessionID, tool string, raw json.Raw
 		g.OnAsk(req)
 	}
 
-	res, err := g.approver.Ask(ctx, req)
+	res, err := approver.Ask(ctx, req)
 	if err != nil {
 		return err
 	}
 	if !res.Allow {
+		if res.Reason != "" {
+			return fmt.Errorf("%w: %s", ErrDenied, res.Reason)
+		}
 		return ErrDenied
 	}
 	return nil

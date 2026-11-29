@@ -165,6 +165,50 @@ func (s *Service) Register(ctx context.Context, email, password, name, ip, ua st
 	return s.localUser(email, password, name, ip, ua)
 }
 
+// EnsureDemoAccount creates the configured local demo account once. It does not
+// reset an existing account's password during container restarts.
+func (s *Service) EnsureDemoAccount(email, password, name string) error {
+	if !s.cfg.LocalEnabled {
+		return ErrProviderDisabled
+	}
+	email = normalizeEmail(email)
+	if !validEmail(email) || len(password) < 10 || len(password) > 1024 {
+		return errors.New("invalid demo account email or password")
+	}
+	if _, err := s.st.GetUserByEmail(email); err == nil {
+		return nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	hash, err := hashPassword(password)
+	if err != nil {
+		return err
+	}
+	now := s.cfg.Now()
+	u := store.User{
+		ID: "usr_demo", Email: email, DisplayName: name, Status: "active",
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.st.CreateUser(u); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			return nil
+		}
+		return err
+	}
+	if err := s.st.CreateIdentity(store.Identity{
+		ID: "idn_demo", UserID: u.ID, Provider: "local", Subject: u.ID, Email: email, CreatedAt: now,
+	}); err != nil {
+		_ = s.st.DeleteUser(u.ID)
+		return err
+	}
+	if err := s.st.SetPassword(u.ID, hash); err != nil {
+		_ = s.st.DeleteUser(u.ID)
+		return err
+	}
+	s.audit(u.ID, "demo.account.created", "", "", map[string]any{"provider": "local"})
+	return nil
+}
+
 var errDummyHash = errors.New("dummy")
 
 func (s *Service) dummy() string {

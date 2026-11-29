@@ -50,7 +50,7 @@ READY {"addr":"127.0.0.1:8080","token":"...","capacity":4}
 | POST | `/v1/sessions/{id}/prompts` | 发送 prompt，立即返回 `started` |
 | POST | `/v1/sessions/{id}/cancel` | 取消当前 turn |
 | GET | `/v1/sessions/{id}/events?after=N` | SSE，多端可同时订阅 |
-| GET | `/v1/sessions/{id}/history?limit=200` | 从 Session JSONL 投影历史消息 |
+| GET | `/v1/sessions/{id}/history?turns=20` | 返回最近 N 轮完整消息；`limit` 可按消息条数读取 |
 | GET | `/v1/approvals` | 待审批列表 |
 | POST | `/v1/approvals/{id}` | 批准 / 拒绝 / 改参数 |
 | GET | `/healthz` `/readyz` | 存活 / 就绪（满员时 503） |
@@ -68,10 +68,12 @@ READY {"addr":"127.0.0.1:8080","token":"...","capacity":4}
 - **优雅终止**：SIGTERM → 停止接新请求 → `CloseAll()`（session → runtime → services）。
 - **固定 `PIG_HOME`**：绝不读宿主 `~/.pig`。
 
-## 尚未实现（刻意留空）
+## 限制与持久化
 
 - **审批**：通过 PiG 官方 `SessionStartOptions.BeforeToolCall` 钩子挂载。L2（`bash`）等工具执行前会阻塞等待人工确认，拒绝时以 error tool result 回给模型。
 - **工具白名单**：当前用 PiG 默认工具集，按级别审批但不裁剪。
-- **重放回源**：`after` 目前只回放内存历史（2048 条），更早的需要读 Session JSONL。
-- **持久化恢复**：已实现。启动时扫描 `sessions/*/agent`，用 `ResumePath` 重新打开；坏会话跳过不影响其他。
+- **历史展示**：Web 和桌面页默认展示最近 20 轮；history API 支持 `turns=1..100`，完整归档仍保留在 Session JSONL 和 MinIO 中。
+- **事件重放**：`after` 目前只回放内存中的最近 2048 条事件；完整消息历史由 history API 从 Session JSONL 读取。
+- **会话归档**：配置 Gateway 和绑定当前 Worker ID 的签名 Gateway token 后，Worker 通过 Gateway 恢复本地缺失的 JSONL 与 `plan.json`，每轮完成后上传该轮完整消息 JSONL 和摘要统计；Worker 不持有对象存储凭据，也不连接 MinIO。轮次 Token 包含 cache read/write 子项，`inputTokens` 包含普通输入与缓存 Token，`totalTokens=inputTokens+outputTokens`；无法完整统计时标为 `partial` 或 `unknown`。
+- **轮次计数口径**：`message_count` 统计 user、assistant、toolResult 消息；`tool_call_count` 统计 assistant 消息中的 toolCall 块；`model_call_count` 统计带 provider/model/API 信息的 assistant 模型响应。
 - **认证**：只有静态 Bearer token，没有 mTLS / 设备证书。
