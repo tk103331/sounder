@@ -11,8 +11,16 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
+)
+
+var (
+	desktopBaseTagPattern  = regexp.MustCompile(`(?i)<base\b[^>]*>`)
+	desktopRootURLPattern  = regexp.MustCompile(`(?i)(src|href|action)=(['"])/([^'"/][^'"]*)`)
+	desktopAssetURLPattern = regexp.MustCompile(`(?i)(src|href|action)=(['"])(?:\./)?(assets/[^'"]*)`)
+	desktopCSSURLPattern   = regexp.MustCompile(`(?i)url\(\s*(['"]?)([^)'"\s]+)['"]?\s*\)`)
 )
 
 type desktopSession struct {
@@ -87,7 +95,7 @@ func (s *Server) handleOpenDeviceDesktop(w http.ResponseWriter, r *http.Request)
 	if s.auth != nil {
 		webBase = strings.TrimRight(s.auth.Config().WebBaseURL, "/")
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"url": webBase + basePath + "?ticket=" + ticket})
+	writeJSON(w, http.StatusOK, map[string]string{"url": webBase + basePath + "index.html?autoconnect=true&ticket=" + ticket})
 }
 
 func (s *Server) handleCloseDeviceDesktop(w http.ResponseWriter, r *http.Request) {
@@ -154,7 +162,11 @@ func (s *Server) handleDeviceDesktopProxy(w http.ResponseWriter, r *http.Request
 	director := proxy.Director
 	proxy.Director = func(req *http.Request) {
 		director(req)
-		req.URL.Path = "/" + strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, prefix), "/")
+		upstreamPath := strings.TrimPrefix(r.URL.Path, prefix)
+		for strings.HasPrefix(upstreamPath, prefix) {
+			upstreamPath = strings.TrimPrefix(upstreamPath, prefix)
+		}
+		req.URL.Path = "/" + strings.TrimLeft(upstreamPath, "/")
 		req.URL.RawPath = ""
 		query := req.URL.Query()
 		query.Del("ticket")
@@ -169,6 +181,36 @@ func (s *Server) handleDeviceDesktopProxy(w http.ResponseWriter, r *http.Request
 		if loc := resp.Header.Get("Location"); strings.HasPrefix(loc, "/") {
 			resp.Header.Set("Location", strings.TrimSuffix(prefix, "/")+loc)
 		}
+		if strings.Contains(resp.Header.Get("Content-Type"), "text/css") {
+			body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+			if err != nil {
+				return err
+			}
+			_ = resp.Body.Close()
+			css := desktopCSSURLPattern.ReplaceAllStringFunc(string(body), func(match string) string {
+				parts := desktopCSSURLPattern.FindStringSubmatch(match)
+				resource := parts[2]
+				if strings.HasPrefix(resource, "data:") || strings.HasPrefix(resource, "#") || strings.HasPrefix(resource, "//") {
+					return match
+				}
+				parsed, err := url.Parse(resource)
+				if err != nil || parsed.IsAbs() {
+					return match
+				}
+				resolved := (&url.URL{Path: r.URL.Path}).ResolveReference(parsed)
+				if !strings.HasPrefix(resolved.Path, prefix) {
+					resolved.Path = prefix + strings.TrimLeft(resolved.Path, "/")
+				}
+				query := resolved.Query()
+				query.Set("ticket", ticket)
+				resolved.RawQuery = query.Encode()
+				return `url("` + resolved.RequestURI() + `")`
+			})
+			resp.Body = io.NopCloser(strings.NewReader(css))
+			resp.ContentLength = int64(len(css))
+			resp.Header.Set("Content-Length", fmt.Sprint(len(css)))
+			return nil
+		}
 		if !strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
 			return nil
 		}
@@ -178,14 +220,42 @@ func (s *Server) handleDeviceDesktopProxy(w http.ResponseWriter, r *http.Request
 		}
 		_ = resp.Body.Close()
 		html := string(body)
-		html = strings.Replace(html, "<head>", `<head><base href="`+prefix+`">`, 1)
-		html = strings.ReplaceAll(html, `src="/`, `src="`+prefix)
-		html = strings.ReplaceAll(html, `href="/`, `href="`+prefix)
-		html = strings.ReplaceAll(html, `action="/`, `action="`+prefix)
-		html = strings.ReplaceAll(html, `src='/`, `src='`+prefix)
-		html = strings.ReplaceAll(html, `href='/`, `href='`+prefix)
-		html = strings.ReplaceAll(html, `action='/`, `action='`+prefix)
-		shim := fmt.Sprintf(`<script>(function(){const p=%q,t=%q,W=window.WebSocket;function fix(u){u=new URL(u,location.href);if(u.origin===location.origin&&!u.pathname.startsWith(p)){while(u.pathname.charAt(0)==="/")u.pathname=u.pathname.slice(1);u.pathname=p+u.pathname;u.searchParams.set("ticket",t)}return u.href}window.WebSocket=new Proxy(W,{construct(C,a){try{a[0]=fix(a[0])}catch(e){}return Reflect.construct(C,a)}});const f=window.fetch;window.fetch=function(i,o){try{i=fix(typeof i==="string"?i:i.url)}catch(e){}return f.call(this,i,o)}})();</script>`, prefix, ticket)
+		// Kasm emits relative ./assets URLs. Avoid injecting <base>: the Kasm
+		// response can already be mounted at X-Forwarded-Prefix, which would
+		// duplicate the proxy path and leave those requests without a ticket.
+		html = desktopBaseTagPattern.ReplaceAllString(html, "")
+		rewriteResource := func(pattern *regexp.Regexp, value func([]string) string) string {
+			return pattern.ReplaceAllStringFunc(html, func(attribute string) string {
+				return value(pattern.FindStringSubmatch(attribute))
+			})
+		}
+		withTicket := func(resource string) string {
+			resourceURL, err := url.Parse(resource)
+			if err != nil {
+				return resource
+			}
+			query := resourceURL.Query()
+			query.Set("ticket", ticket)
+			resourceURL.RawQuery = query.Encode()
+			return resourceURL.String()
+		}
+		proxyResource := func(path string) string {
+			path = "/" + strings.TrimLeft(path, "/")
+			if strings.HasPrefix(path, prefix) {
+				return path
+			}
+			return prefix + strings.TrimPrefix(path, "/")
+		}
+		html = rewriteResource(desktopAssetURLPattern, func(parts []string) string {
+			return parts[1] + "=" + parts[2] + withTicket(proxyResource(parts[3]))
+		})
+		html = rewriteResource(desktopRootURLPattern, func(parts []string) string {
+			return parts[1] + "=" + parts[2] + withTicket(proxyResource(parts[3]))
+		})
+		// Kasm uses the same VNC_PW for its HTTP Basic gate and RFB auth. Keep
+		// that password out of the URL while making it available to noVNC's
+		// normal password query-parameter lookup during autoconnect.
+		shim := fmt.Sprintf(`<script>(function(){const p=%q,t=%q,pw=%q,W=window.WebSocket,g=URLSearchParams.prototype.get;URLSearchParams.prototype.get=function(k){const v=g.call(this,k);return k==="password"&&v===null?pw:v};function fix(u){u=new URL(u,location.href);const socket=u.protocol==="ws:"||u.protocol==="wss:";if(socket){u.protocol=location.protocol==="https:"?"wss:":"ws:";u.host=location.host}if(u.origin===location.origin||socket){if(!u.pathname.startsWith(p)){while(u.pathname.charAt(0)==="/")u.pathname=u.pathname.slice(1);u.pathname=p+u.pathname}u.searchParams.set("ticket",t)}return u.href}window.WebSocket=new Proxy(W,{construct(C,a){try{a[0]=fix(a[0]);if(a[1]===undefined)a[1]=["binary"]}catch(e){}return Reflect.construct(C,a)}});const f=window.fetch;window.fetch=function(i,o){try{i=fix(typeof i==="string"?i:i.url)}catch(e){}return f.call(this,i,o)}})();</script>`, prefix, ticket, session.password)
 		if at := strings.Index(strings.ToLower(html), "</head>"); at >= 0 {
 			html = html[:at] + shim + html[at:]
 		}

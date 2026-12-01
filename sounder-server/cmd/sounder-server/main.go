@@ -183,7 +183,9 @@ func main() {
 		if tunnelURL == "" {
 			tunnelURL = internalGatewayWS(*gwURL)
 		}
-		prov = provision.NewDocker(*dockerHost, *workerImage, tunnelURL, "cloud", *workerModel, 4)
+		dockerProv := provision.NewDocker(*dockerHost, *workerImage, tunnelURL, "cloud", *workerModel, 4)
+		dockerProv.ArchiveEnabled = envBool("SOUNDER_WORKER_ARCHIVE", true)
+		prov = dockerProv
 		log.Printf("provisioner: docker (image=%s, gateway=%s, control-plane=%s)", *workerImage, tunnelURL, controlPlane)
 	case "k8s":
 		tunnelURL := *provisionerGateway

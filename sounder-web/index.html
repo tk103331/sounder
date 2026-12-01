@@ -967,7 +967,11 @@
   }
   .sidebar-toggle { display:grid; place-items:center; }
   .sidebar-toggle svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.3; stroke-linecap:round; stroke-linejoin:round; }
-  #infoPanel { grid-row:2 / 4; grid-column:2; width:min(400px, 40vw); min-width:320px; }
+  #infoPanel { grid-row:2 / 4; grid-column:2; position:relative; width:var(--side-panel-width, 360px); min-width:280px; max-width: min(640px, 65vw); }
+  #sidePanelResize { position:absolute; z-index:3; top:0; bottom:0; left:-5px; width:10px; cursor:col-resize; touch-action:none; }
+  #sidePanelResize::after { content:""; position:absolute; top:0; bottom:0; left:4px; width:2px; background:transparent; transition:background .12s ease; }
+  #sidePanelResize:hover::after, #sidePanelResize[aria-valuenow]:active::after { background:var(--accent); }
+  body.side-panel-resizing { cursor:col-resize; user-select:none; }
   .side-tabs { display:flex; gap:4px; padding:6px; border-bottom:1px solid var(--line); background:var(--panel); }
   .side-tabs button { flex:1; min-width:0; padding:7px 4px; font-size:13px; color:var(--muted); }
   .side-tabs button.active { color:var(--fg); background:var(--panel3); }
@@ -989,7 +993,8 @@
   #sideDesktopStart { margin:auto; }
   #sideDesktopFrame { flex:1; width:100%; min-height:0; border:0; background:#111; }
   @media (max-width:720px) {
-    #infoPanel { width:min(360px,92vw); min-width:0; }
+    #infoPanel { width:min(360px,92vw); min-width:0; max-width:none; }
+    #sidePanelResize { display:none; }
     .side-tabs button { font-size:12px; }
   }
   /* Navigation overlays the message grid cell, so panels and composer resizing stay aligned. */
@@ -1091,6 +1096,7 @@
         </div>
       </form>
       <aside id="infoPanel" hidden>
+        <div id="sidePanelResize" role="separator" aria-label="调整侧栏宽度" aria-orientation="vertical" aria-valuemin="280" aria-valuemax="640" tabindex="0"></div>
         <div class="side-tabs" role="tablist" aria-label="工作区">
           <button type="button" data-side-tab="files">文件</button>
           <button type="button" data-side-tab="terminal">终端</button>
@@ -5337,6 +5343,42 @@ $("sidebarToggleBtn").onclick = () => {
 };
 $("infoClose").onclick = () => { $("infoPanel").hidden = true; $("sidebarToggleBtn").setAttribute("aria-expanded", "false"); document.body.classList.remove("side-panel-open"); };
 $("sidePanelScrim").onclick = () => $("infoClose").click();
+const sidePanelResize = $("sidePanelResize");
+const sidePanelWidthKey = "sounder.sidePanelWidth";
+const savedSidePanelWidth = Number(localStorage.getItem(sidePanelWidthKey));
+if (Number.isFinite(savedSidePanelWidth) && savedSidePanelWidth >= 280 && savedSidePanelWidth <= 640) {
+  document.documentElement.style.setProperty("--side-panel-width", `${savedSidePanelWidth}px`);
+}
+function setSidePanelWidth(width) {
+  const maxWidth = Math.min(640, Math.round(window.innerWidth * 0.65));
+  const nextWidth = Math.max(Math.min(280, maxWidth), Math.min(maxWidth, Math.round(width)));
+  document.documentElement.style.setProperty("--side-panel-width", `${nextWidth}px`);
+  sidePanelResize.setAttribute("aria-valuemax", String(maxWidth));
+  sidePanelResize.setAttribute("aria-valuenow", String(nextWidth));
+  localStorage.setItem(sidePanelWidthKey, String(nextWidth));
+}
+sidePanelResize.addEventListener("pointerdown", (event) => {
+  if (window.matchMedia("(max-width: 720px)").matches) return;
+  event.preventDefault();
+  sidePanelResize.setPointerCapture(event.pointerId);
+  document.body.classList.add("side-panel-resizing");
+});
+sidePanelResize.addEventListener("pointermove", (event) => {
+  if (!sidePanelResize.hasPointerCapture(event.pointerId)) return;
+  setSidePanelWidth(window.innerWidth - event.clientX);
+});
+function stopSidePanelResize(event) {
+  if (sidePanelResize.hasPointerCapture(event.pointerId)) sidePanelResize.releasePointerCapture(event.pointerId);
+  document.body.classList.remove("side-panel-resizing");
+}
+sidePanelResize.addEventListener("pointerup", stopSidePanelResize);
+sidePanelResize.addEventListener("pointercancel", stopSidePanelResize);
+sidePanelResize.addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault();
+  const current = parseFloat(getComputedStyle($("infoPanel")).width);
+  setSidePanelWidth(current + (event.key === "ArrowLeft" ? 24 : -24));
+});
 let workspaceRelativePath = "";
 function activeWorkspaceSession() {
   return state.current && state.current.id ? state.current.id : "";

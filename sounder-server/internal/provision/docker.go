@@ -24,13 +24,14 @@ const dockerAPIVersion = "1.44"
 // Docker 通过 Docker Engine API（unix socket）创建 Worker 容器。
 // 不依赖 docker CLI，因此服务端镜像里不需要装 docker。
 type Docker struct {
-	Host         string // unix:///var/run/docker.sock
-	Image        string
-	GatewayURL   string // 容器内可达的网关隧道地址
-	WorkerKind   string
-	MaxSessions  int
-	DefaultModel string
-	client       *http.Client
+	Host           string // unix:///var/run/docker.sock
+	Image          string
+	GatewayURL     string // 容器内可达的网关隧道地址
+	WorkerKind     string
+	MaxSessions    int
+	DefaultModel   string
+	ArchiveEnabled bool
+	client         *http.Client
 }
 
 // StartRemoteDesktop returns the Worker container that hosts Kasm. The browser
@@ -130,13 +131,14 @@ func NewDocker(host, image, gatewayURL, workerKind, model string, maxSessions in
 		},
 	}
 	return &Docker{
-		Host:         host,
-		Image:        image,
-		GatewayURL:   gatewayURL,
-		WorkerKind:   workerKind,
-		MaxSessions:  maxSessions,
-		DefaultModel: model,
-		client:       &http.Client{Transport: tr, Timeout: 120 * time.Second},
+		Host:           host,
+		Image:          image,
+		GatewayURL:     gatewayURL,
+		WorkerKind:     workerKind,
+		MaxSessions:    maxSessions,
+		DefaultModel:   model,
+		ArchiveEnabled: true,
+		client:         &http.Client{Transport: tr, Timeout: 120 * time.Second},
 	}
 }
 
@@ -189,6 +191,9 @@ func (d *Docker) workerArgs(req Request) []string {
 	}
 	if d.GatewayURL != "" {
 		args = append(args, "-gateway="+d.GatewayURL)
+	}
+	if !d.ArchiveEnabled {
+		args = append(args, "-archive=false")
 	}
 	// 优先用设备密钥自行换令牌，这样令牌可以很短命。
 	if req.DeviceKey != "" && req.ControlPlane != "" {

@@ -117,6 +117,8 @@
   .sidebar-toggle { display:grid; place-items:center; }
   .sidebar-toggle svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.3; stroke-linecap:round; stroke-linejoin:round; }
   #windowClose:hover { background:#b83b50!important; border-color:#b83b50!important; color:#fff!important; }
+  .api-endpoint-row { display:flex; gap:8px; }
+  .api-endpoint-row input { flex:1; min-width:0; }
   @keyframes pulse { 50% { opacity: .35; } }
 
   #setup { flex: none; display: flex; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
@@ -1134,6 +1136,7 @@
 <div class="modal" id="settingsModal" hidden>
   <div class="card">
     <div id="settingsPageHead"><div><h2>设置</h2><p class="sub">系统配置作为默认值；每台设备都可分别继承或覆盖模型、MCP、Skill 和审批模式。</p></div><button type="button" id="settingsClose" aria-label="关闭设置">完成</button></div>
+    <div class="field" id="serverApiField" hidden><label for="serverApi">服务端 API 地址</label><div class="api-endpoint-row"><input id="serverApi" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="http://82.156.132.143:8000"><button class="primary" id="serverApiConnect" type="button">连接</button></div><p class="hint">桌面客户端会保存此地址，并用它连接账号、设备和会话服务。</p></div>
     <div id="settingsScopeRow" class="field"><label for="settingsScope">配置范围</label><span id="settingsScopeBadge" class="settings-scope-badge" data-kind="system">系统默认</span><select id="settingsScope"><option value="account">系统配置（所有设备默认继承）</option></select><span class="hint" id="settingsDeviceContext"></span></div>
     <div class="settings-tabs-layout">
       <nav class="settings-tab-nav" role="tablist" aria-orientation="vertical" aria-label="设置分类">
@@ -1309,7 +1312,7 @@ const trimBase = (v) => String(v || "").trim().replace(/\/+$/, "");
 // Wails 壳（桌面/移动端）若没有 api query，允许用户手动配置云端地址。
 // Android 的 Wails 运行时不会应用窗口 URL 的 query，因此这里不依赖 mode 参数。
 // 桌面端页面是 wails://wails/...，hostname 不一定是 wails.localhost；按协议判断更稳。
-const isWailsShell = location.hostname === "wails.localhost" || location.protocol === "wails:";
+const isWailsShell = location.hostname === "wails.localhost" || location.protocol === "wails:" || Boolean(window.wails?.Call?.ByName) || Boolean(window._wails?.environment);
 // Android's WebView does not reliably preserve the URL query, but it exposes
 // the Java bridge as window.wails without the desktop JS Call API.
 const isAndroidShell = isWailsShell && (Boolean(window.wails && !window.wails.Call) || /Android/i.test(navigator.userAgent));
@@ -1405,7 +1408,20 @@ const hasEndpoint = () => Boolean(state.apiBase) || sameOriginOk;
 if (isWailsShell) {
   $("setup").hidden = false;
   $("api").value = state.apiBase;
+  $("serverApiField").hidden = false;
+  $("serverApi").value = state.apiBase;
 }
+
+$("serverApiConnect").onclick = async () => {
+  const nextApiBase = trimBase($("serverApi").value);
+  if (!nextApiBase) { D("请填写服务端 API 地址"); return; }
+  if (state.apiBase && state.apiBase !== nextApiBase) persistToken("", true);
+  state.apiBase = nextApiBase;
+  rememberApiBase();
+  $("settingsModal").hidden = true;
+  setConn(false, "正在连接");
+  await bootstrap();
+};
 
 function setMenu(open) {
   document.body.classList.toggle("menu-open", open);
