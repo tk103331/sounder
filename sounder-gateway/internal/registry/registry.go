@@ -70,6 +70,25 @@ func (r *Registry) Unregister(id string) {
 	delete(r.conns, id)
 }
 
+// UnregisterConn removes a worker only if the disconnect belongs to the
+// currently registered tunnel. A replaced tunnel must not evict its successor.
+func (r *Registry) UnregisterConn(id string, conn *tunnel.Conn) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if current, ok := r.conns[id]; !ok || current != conn {
+		return false
+	}
+	if w, ok := r.workers[id]; ok {
+		for sid, ch := range w.subs {
+			delete(w.subs, sid)
+			close(ch)
+		}
+	}
+	delete(r.workers, id)
+	delete(r.conns, id)
+	return true
+}
+
 func (r *Registry) Touch(id string, used int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

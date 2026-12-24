@@ -89,5 +89,7 @@ jobs:
           go-version-file: sounder-desktop/go.mod
           cache-dependency-path: sounder-desktop/go.sum
       # 不要用 ./...：build/ios 是生成的入口，只在 Xcode 下编译。
-      - run: go build .
-      - run: go test ./shell/...
+      - run: |
+          . ./build/darwin/env.sh
+          go build .
+          go test ./shell/...

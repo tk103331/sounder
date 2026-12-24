@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sounder</title>
+<link rel="stylesheet" href="/vendor/xterm.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%201024%201024'%3E%3Cdefs%3E%3ClinearGradient%20id='sfbg'%20x1='0'%20y1='0'%20x2='1'%20y2='1'%3E%3Cstop%20offset='0'%20stop-color='%231b1e2a'/%3E%3Cstop%20offset='1'%20stop-color='%2308080b'/%3E%3C/linearGradient%3E%3ClinearGradient%20id='sfs'%20x1='0'%20y1='0'%20x2='.35'%20y2='1'%3E%3Cstop%20offset='0'%20stop-color='%23ffffff'/%3E%3Cstop%20offset='1'%20stop-color='%23a9c0ff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width='1024'%20height='1024'%20rx='228'%20fill='url(%23sfbg)'/%3E%3Cpath%20d='M650%20255C650%20160%20555%20155%20500%20155C395%20155%20345%20215%20345%20305C345%20395%20445%20428%20512%20445C595%20468%20670%20505%20670%20600C670%20695%20590%20745%20500%20745C405%20745%20345%20700%20345%20620'%20transform='translate(5%2062)'%20fill='none'%20stroke='url(%23sfs)'%20stroke-width='120'%20stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
   :root {
@@ -29,12 +30,17 @@
   ::-webkit-scrollbar-track { background: transparent; }
 
   .app { display: flex; flex-direction: column; height: 100%; }
+  :root { --app-header-height:46px; }
   header {
     flex: none; height: 46px;
     display: flex; align-items: center; gap: 10px; padding: 0 12px;
     border-bottom: 1px solid var(--line); background: #0b0b0e;
+    position: relative; z-index: 55;
     -webkit-user-select: none; user-select: none;
+    --wails-draggable: drag;
   }
+  header button, header input, header select { --wails-draggable: no-drag; }
+  body { --wails-resize: all; }
   .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: .01em; }
   .brand .logo { width: 22px; height: 22px; border-radius: 7px; overflow: hidden; display: block; }
   .brand .logo svg { display: block; width: 100%; height: 100%; }
@@ -42,6 +48,8 @@
   .auth-logo svg { display: block; width: 100%; height: 100%; }
   .brand-name { font-size: 13.5px; }
   .brand-name em { font-style: normal; color: var(--muted2); }
+  #headerPageTitle { display:none; margin-left:8px; color:var(--muted); font-size:12px; font-weight:600; }
+  #headerPageTitle[hidden] { display:none; }
   #menuBtn { display: none; padding: 5px 9px; }
   header input { flex: 1; max-width: 320px; }
   .workspace-chip {
@@ -60,6 +68,8 @@
   .device-chip i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted2); flex: none; }
   .device-chip i.on { background: var(--ok); }
   .device-chip .d-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .device-chip .d-label { color:var(--muted); font-size:10px; flex:none; }
+  .device-chip .d-chevron { color:var(--muted); font-size:10px; flex:none; }
 
   .device-menu {
     position: fixed; top: 52px; left: 12px; z-index: 45; width: min(340px, calc(100vw - 24px));
@@ -101,11 +111,23 @@
   .status i.pending { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
   .status.on { color: var(--muted); }
   .status.pending { color: var(--warn); }
+  #windowControls { display:flex; align-items:center; gap:4px; margin-left:4px; }
+  #windowControls button { --wails-draggable:no-drag; width:28px; height:28px; padding:0; display:grid; place-items:center; border-color:transparent; background:transparent; color:var(--muted); font-size:14px; line-height:1; }
+  #windowControls button:hover { border-color:var(--line); background:var(--panel3); color:var(--fg); }
+  .sidebar-toggle { display:grid; place-items:center; }
+  .sidebar-toggle svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.3; stroke-linecap:round; stroke-linejoin:round; }
+  #windowClose:hover { background:#b83b50!important; border-color:#b83b50!important; color:#fff!important; }
+  .api-endpoint-row { display:flex; gap:8px; }
+  .api-endpoint-row input { flex:1; min-width:0; }
   @keyframes pulse { 50% { opacity: .35; } }
 
   #setup { flex: none; display: flex; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
   #setup[hidden] { display: none; }
   #setup input { flex: 1; max-width: 460px; }
+  #authModal #setup { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:7px; margin:14px 0; padding:12px; border:1px solid var(--line); border-radius:9px; background:var(--panel); }
+  #authModal #setup label { grid-column:1/-1; color:var(--muted); font-size:12px; }
+  #authModal #setup input { width:100%; min-width:0; max-width:none; }
+  #authModal #setup button { min-height:38px; }
   #scrim { display: none; }
 
   input, textarea, button {
@@ -173,7 +195,7 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   #sessions .group-label:hover { background: transparent; }
-  .s-main { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .s-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; text-align: left; }
   .s-title { font-size: 12.5px; font-weight: 500; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .s-sub { font-size: 10.5px; color: var(--muted2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .s-badge {
@@ -218,11 +240,46 @@
   .cb-title { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cb-spacer { flex: 1; }
   #infoPanel {
-    grid-row: 2 / 4; grid-column: 2; width: 288px; border-left: 1px solid var(--line);
+    grid-row: 2 / 4; grid-column: 2; width: var(--side-panel-width, 288px); border-left: 1px solid var(--line);
     background: var(--panel); display: flex; flex-direction: column; min-height: 0;
+    position: relative;
   }
+  #infoPanel[hidden] { display: none; }
+  .chat.side-panel-visible { grid-template-columns: minmax(0, 1fr) var(--side-panel-width, 288px); }
+  .side-resize-handle { position: absolute; z-index: 4; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
+  .side-resize-handle::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; }
+  .side-resize-handle:hover::after, .side-resize-handle:active::after { background: var(--line-strong); }
+  .side-tabs { display: flex; gap: 3px; padding: 6px; border-bottom: 1px solid var(--line); background: #0c0c0f; }
+  .side-tabs button { flex: 1; padding: 5px 4px; font-size: 11px; color: var(--muted); }
+  .side-tabs button.active { color: var(--fg); background: #24242b; border-color: var(--line-strong); }
+  #sidePanelBody { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+  .side-pane { display: none; flex: 1; min-width: 0; min-height: 0; overflow: hidden; flex-direction: column; }
+  .side-pane.active { display: flex; }
+  #sideDesktopPane { padding: 0; }
+  #sideDesktopPane #remoteDesktopPanel { position: relative !important; inset: auto !important; left: auto !important; top: auto !important; width: 100% !important; height: 100% !important; min-width: 0 !important; min-height: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
+  #sideDesktopPlaceholder { flex: 1; display: grid; place-items: center; padding: 18px; text-align: center; color: var(--muted); font-size: 12px; }
+  #sideFilesPath { display: flex; gap: 5px; align-items: center; padding: 8px; color: var(--muted); font-size: 11px; border-bottom: 1px solid var(--line); }
+  #sideFilesPath span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #sideFilesList { flex: 1; min-height: 0; overflow: auto; padding: 4px; }
+  .side-file { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; padding: 6px 8px; background: transparent; border-color: transparent; font-size: 11.5px; }
+  .side-file:hover { background: var(--panel3); }
+  .side-file .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side-file small { color: var(--muted2); }
+  #sideFilePreview { display: none; flex: 1; min-height: 0; width: 100%; resize: none; border: 0; border-radius: 0; background: #09090b; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #sideTerminalPane { min-height:0; }
+  #terminalContainer { flex:1; width:100%; min-height:0; padding:8px; background:#09090b; }
+  #terminalContainer .xterm { height:100%; }
   .ip-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   #infoRows { overflow: auto; padding: 6px 8px 10px; }
+  .plan-tasks { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 8px 12px 12px 34px; }
+  .plan-tasks li { padding: 7px 4px; border-bottom: 1px solid var(--line); color: var(--fg); font-size: 12px; }
+  .plan-task-row { display: flex; gap: 8px; align-items: flex-start; }
+  .plan-task-row input { flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--accent); }
+  .plan-task-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .plan-task-status { display: block; margin: 4px 0 0 23px; color: var(--muted2); font-size: 10px; }
+  #planModeStatus { letter-spacing: 0; text-transform: none; }
+  #approvePlan { margin: 8px 12px 12px; }
+  #planModeChip.active { color: var(--accent); border-color: var(--accent); background: #7698ff1a; }
   .ip-group { border-bottom: 1px solid var(--line); }
   .ip-group:last-child { border-bottom: 0; }
   .ip-group > summary {
@@ -261,16 +318,16 @@
   }
   .msg.assistant { align-self: stretch; }
   .msg.user {
-    align-self: flex-end; max-width: min(640px, 84%);
+    align-self: flex-end; max-width: min(640px, 84%); margin-top: 24px;
     background: #16161c; border: 1px solid #26262d; border-radius: 10px; padding: 8px 12px;
   }
   .msg-actions {
-    position: absolute; top: -8px; right: 0; display: flex; gap: 4px;
+    position: absolute; top: -32px; right: 0; z-index: 2; display: flex; flex-wrap: nowrap; gap: 4px;
     opacity: 0; transition: opacity .12s;
   }
   .msg:hover .msg-actions { opacity: 1; }
   .msg-actions button {
-    font-size: 10.5px; padding: 2px 7px; border-radius: 5px;
+    flex: none; white-space: nowrap; font-size: 10.5px; padding: 2px 7px; border-radius: 5px;
     background: #15151a; border-color: var(--line); color: var(--muted);
   }
   .msg-actions button:hover { color: var(--fg); border-color: var(--line-strong); }
@@ -283,7 +340,7 @@
   .msg.user .meta { color: var(--muted2); }
   .msg .body { font-size: 13.5px; line-height: 1.68; }
   .msg.user .body { font-size: 13px; }
-  .msg .body.md { white-space: normal; }
+   .msg .body.md { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .msg .body.md > :first-child { margin-top: 0; }
   .msg .body.md > :last-child { margin-bottom: 0; }
   .msg .body.md p { margin: 0 0 9px; }
@@ -313,9 +370,10 @@
   }
   .msg .body.md ul, .msg .body.md ol { margin: 6px 0 9px; padding-left: 18px; }
   .msg .body.md li { margin: 3px 0; }
-  .msg .body.md code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
-    background: #15151a; border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px;
+   .msg .body.md code {
+     font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+     background: #15151a; border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px;
+     overflow-wrap: anywhere; white-space: normal;
   }
   .msg .body.md a { color: var(--accent2); }
   .msg .body.md a.file {
@@ -340,13 +398,15 @@
   .code .tok-com { color: #5f6470; font-style: italic; }
   .code .tok-num { color: #e0b080; }
 
+  .tool-label { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
+  .tool-icon { width: 14px; height: 14px; flex: none; color: currentColor; }
   .tool {
     align-self: stretch; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
-    padding: 3px 0 3px 10px; border-left: 2px solid var(--line-strong);
+    padding: 3px 0;
     color: var(--muted2); display: flex; gap: 8px; align-items: baseline;
   }
   .tool b { color: var(--muted); font-weight: 500; }
-  .tool-group { align-self: stretch; border-left: 2px solid var(--line-strong); padding-left: 10px; }
+  .tool-group { align-self: stretch; }
   .tg-head {
     display: flex; align-items: center; gap: 8px; cursor: pointer;
     font-size: 11.5px; color: var(--muted2); user-select: none;
@@ -357,10 +417,36 @@
   .tool-group.collapsed .tg-chev { transform: rotate(-90deg); }
   .tg-body { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
   .tool-group.collapsed .tg-body { display: none; }
-  .tg-body .tool { border-left: 0; padding-left: 0; }
+  .tg-body .tool { padding-left: 0; }
   .tool.running::before { content: "◌"; color: var(--accent2); animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .event { align-self: stretch; font-size: 11px; color: var(--muted2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .round { align-self: stretch; display: flex; flex-direction: column; gap: 8px; }
+  .round-head { display: flex; align-items: center; gap: 8px; font-size: 10px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .round-head .round-state { margin-left: auto; font-size: 10.5px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--muted2); }
+  .round.running .round-state::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: 5px; border-radius: 50%; background: var(--accent2); animation: roundPulse 1.2s ease-in-out infinite; vertical-align: middle; }
+  @keyframes roundPulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+  .round-body { display: flex; flex-direction: column; gap: 10px; }
+  .round-feed { display: flex; flex-direction: column; gap: 10px; }
+  .round.done .round-feed { display: none; }
+  .round-details { align-self: stretch; }
+  .round-details[hidden] { display: none; }
+  .round-details > summary { display: flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; user-select: none; font-size: 11px; color: var(--muted2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .round-details > summary::-webkit-details-marker { display: none; }
+  .round-details > summary::before { content: "▸"; font-size: 10px; transition: transform .12s; }
+  .round-details[open] > summary::before { transform: rotate(90deg); }
+  .round-details > summary:hover { color: var(--fg); }
+  .round-history { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; padding-left: 12px; border-left: 2px solid var(--line-strong); }
+  .round-final { display: flex; flex-direction: column; gap: 10px; }
+  .round-final .msg.assistant { align-self: stretch; }
+  .think { align-self: stretch; }
+  .think-head { display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; font-size: 11px; color: var(--muted2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .think-head:hover { color: var(--fg); }
+  .think-chev { font-size: 10px; transition: transform .12s; }
+  .think.collapsed .think-chev { transform: rotate(-90deg); }
+  .think-body { margin-top: 5px; font-size: 12.5px; line-height: 1.65; color: var(--muted); white-space: pre-wrap; word-break: break-word; }
+  .think.collapsed .think-body { display: none; }
+  .think.running .think-title::after { content: "…"; }
   .error {
     align-self: stretch; padding: 10px 12px; border-radius: 8px;
     background: #2a1418; border: 1px solid #4d212a; border-left: 2px solid var(--err); color: #ffc2c8;
@@ -377,34 +463,37 @@
   .badge-pill:hover { background: #4a3514; border-color: #7a6229; }
 
   .approval {
-    align-self: stretch; padding: 12px 14px; border-radius: 8px;
+    align-self: stretch; padding: 8px 10px; border-radius: 8px;
     background: #1d1810; border: 1px solid #453618; border-left: 2px solid var(--warn);
   }
-  .approval h4 { margin: 0 0 6px; font-size: 12px; color: var(--warn); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .04em; }
+  .approval h4 { margin: 0; font-size: 12px; color: var(--warn); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .02em; }
   .approval pre { margin: 8px 0 12px; padding: 9px; background: #12100b; border-radius: 6px; overflow: auto; font-size: 11px; color: #d3c5a3; }
-  .approval .row { display: flex; gap: 8px; }
-  .approval .row button { min-width: 76px; font-size: 12px; }
-  .approval .head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+  .approval .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .approval .row button { min-width: 64px; padding: 4px 10px; font-size: 11.5px; }
+  .approval .head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
   .approval .head h4 { margin: 0; }
+  .approval .approval-title { display: inline-flex; align-items: center; gap: 7px; }
+  .approval-result { color: var(--muted2); font-size: 11px; font-weight: 400; letter-spacing: 0; }
+  .approval.resolved { padding: 5px 9px; }
   .lvl { font-size: 10px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line-strong); color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .lvl.l1 { color: #ffd7a6; border-color: #5c4a20; background: #221c10; }
   .lvl.l2 { color: #ffc2c8; border-color: #5c2630; background: #211012; }
   .lvl.l3 { color: #d9c2ff; border-color: #4b3a6b; background: #191225; }
-  .approval details { margin: 8px 0 12px; }
+  .approval details { margin: 4px 0 0; }
   .approval details summary { font-size: 11.5px; color: var(--muted2); cursor: pointer; }
   .approval details pre { margin: 6px 0 0; max-height: 220px; }
 
   .ask {
-    align-self: stretch; padding: 12px 14px; border-radius: 10px;
+    align-self: stretch; padding: 8px 10px; border-radius: 8px;
     background: #111a2a; border: 1px solid #2c4066; border-left: 2px solid var(--accent);
   }
   .ask .q-label { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-bottom: 4px; }
-  .ask .q-text { font-size: 13px; margin-bottom: 10px; }
-  .ask .q-opts { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .ask .q-text { font-size: 12.5px; margin-bottom: 6px; }
+  .ask .q-opts { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
   .ask .q-opts button { font-size: 12px; padding: 5px 10px; border-radius: 7px; }
   .ask .q-hint { font-size: 11px; color: var(--muted2); margin-bottom: 8px; }
-  .ask .q-item { margin-bottom: 10px; }
-  .ask .q-item input { width: 100%; font-size: 12.5px; }
+  .ask .q-item { margin-bottom: 6px; }
+  .ask .q-item input { width: 100%; font-size: 12px; }
   .ask .q-opts button.on { background: #24406e; border-color: #3d63a8; color: #fff; }
   .ask .q-actions { display: flex; justify-content: flex-end; }
   .ask input.missing { border-color: var(--err); }
@@ -436,8 +525,21 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   .model-chip:hover { color: var(--fg); border-color: var(--line-strong); }
-  #stopBtn { background: #2a1418; border-color: #4d212a; color: #ffb3ba; }
-  #stopBtn:hover:not(:disabled) { background: #331a1f; border-color: #5e2a34; color: #ffc9ce; }
+  #approvalModeChip { display:inline-flex; align-items:center; gap:6px; max-width:190px; }
+  #approvalModeChip .approval-chip-label { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+  #approvalModeChip svg { width:13px; height:13px; flex:none; }
+  #planModeChip { display:inline-flex; align-items:center; gap:6px; }
+  #planModeChip svg { width:13px; height:13px; flex:none; }
+  #approvalModeChip:disabled { cursor:not-allowed; opacity:.55; }
+  .choice-menu { position:fixed; z-index:90; min-width:240px; max-width:min(360px,90vw); max-height:320px; overflow:auto; padding:6px; border:1px solid var(--line-strong); border-radius:10px; background:var(--panel); box-shadow:0 12px 36px #0005; }
+  .choice-menu .picker-option { display:flex; align-items:center; gap:9px; width:100%; padding:8px 10px; border:0; border-radius:7px; background:transparent; color:var(--fg); text-align:left; font-size:12.5px; transition:background .12s,color .12s; }
+  .choice-menu .picker-option:hover, .choice-menu .picker-option:focus-visible { background:var(--panel3); color:var(--fg); outline:none; }
+  .choice-menu .picker-option[aria-checked="true"], .choice-menu .picker-option[aria-selected="true"] { color:var(--accent2); background:var(--panel2); }
+  .choice-menu .picker-check { width:14px; flex:none; color:var(--accent); }
+  .choice-menu .picker-option-copy { min-width:0; display:flex; flex-direction:column; gap:2px; }
+  .choice-menu .picker-option-description { color:var(--muted); font-size:11px; line-height:1.35; }
+  #sendBtn.stopping { background:#2a1418; border-color:#4d212a; color:#ffb3ba; }
+  #sendBtn.stopping:hover:not(:disabled) { background:#331a1f; border-color:#5e2a34; color:#ffc9ce; }
   #sendBtn.send {
     width: 30px; height: 30px; min-width: 30px; padding: 0; border-radius: 50%;
     display: grid; place-items: center; font-size: 15px; line-height: 1;
@@ -510,6 +612,24 @@
 
   .modal { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; background: #000a; backdrop-filter: blur(3px); }
   .modal[hidden] { display: none; }
+  #remoteDesktopPanel { z-index: 25; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg); }
+  #remoteDesktopPanel[hidden] { display: none; }
+  .remote-desktop-head { min-height: 40px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .remote-desktop-head span { color: var(--muted); font-size: 12px; }
+  .remote-desktop-modes { display: flex; gap: 3px; margin-left: auto; }
+  .remote-desktop-modes button { padding: 3px 8px; font-size: 11px; color: var(--muted); }
+  .remote-desktop-modes button.active { color: var(--fg); background: #25252d; border-color: var(--line-strong); }
+  .chat.remote-mode-center { grid-template-columns: minmax(0, 1fr) auto; }
+  .chat.remote-mode-center #remoteDesktopPanel { position: relative; grid-column: 1; grid-row: 2; width: auto; height: auto; }
+  .chat.remote-mode-center #log { display: none; }
+  .chat.remote-mode-sidebar { grid-template-columns: minmax(0, 1fr) var(--side-panel-width, 38%); }
+  .chat.remote-mode-sidebar #infoPanel { display: flex !important; width: auto; }
+  .chat.remote-mode-float #remoteDesktopPanel { position: absolute; left: 16px; top: 16px; width: min(900px, calc(100% - 32px)); height: min(620px, calc(100% - 32px)); min-width: 280px; min-height: 200px; border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: 0 18px 54px #000a; }
+  .chat.remote-mode-float .remote-desktop-head { cursor: move; touch-action: none; }
+  #remoteDesktopFrame { flex: 1; width: 100%; min-height: 0; border: 0; background: #111; }
+  .remote-desktop-resize { display: none; }
+  .chat.remote-mode-float .remote-desktop-resize { display: block; position: absolute; right: 1px; bottom: 1px; z-index: 2; width: 20px; height: 20px; cursor: nwse-resize; touch-action: none; }
+  .remote-desktop-resize::after { content: ""; position: absolute; right: 3px; bottom: 3px; width: 10px; height: 10px; border-right: 2px solid #777; border-bottom: 2px solid #777; }
   .card { width: min(420px, 100%); max-height: 92vh; overflow: auto; background: #0f0f13; border: 1px solid var(--line-strong); border-radius: 12px; padding: 18px; box-shadow: 0 20px 60px #000a; }
   .card h2 { margin: 0 0 4px; font-size: 16px; font-weight: 600; }
   .card p.sub { margin: 0 0 14px; color: var(--muted); font-size: 12px; }
@@ -522,6 +642,159 @@
   .rowbtns button { flex: 1; }
   .providers { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
   .provider { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 9px; }
+  #settingsModal { padding:0; background:var(--bg); backdrop-filter:none; }
+  #settingsModal .card { box-sizing:border-box; width:100%; height:100dvh; min-height:0; max-height:none; overflow:hidden; border:0; border-radius:0; padding:18px 24px 16px; display:flex; flex-direction:column; gap:12px; }
+  body.settings-open #settingsModal { top:var(--app-header-height); height:calc(100dvh - var(--app-header-height)); }
+  body.settings-open #settingsModal .card { height:100%; }
+  body.settings-open header > :not(.brand):not(#headerPageTitle):not(#windowControls) { display:none!important; }
+  body.settings-open #headerPageTitle { display:block; flex:1; }
+  body.settings-open #windowControls { margin-left:auto; }
+  body.settings-open #settingsPageHead { align-items:center; }
+  body.settings-open #settingsPageHead h2 { display:none; }
+  #settingsPageHead, #settingsScopeRow, .settings-tabs-layout, #settingsModal .rowbtns { width:100%; max-width:1120px; margin-left:auto; margin-right:auto; }
+  #settingsPageHead { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
+  #settingsPageHead h2 { font-size:24px; }
+  #settingsPageHead > button { min-width:88px; height:38px; padding:6px 14px; }
+  #settingsScopeRow { display:flex; flex-direction:row; flex-wrap:wrap; align-items:center; gap:8px 12px; max-width:900px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--panel); }
+  #settingsScopeRow > label { flex:none; margin:0; color:var(--fg); font-weight:600; }
+  .settings-scope-badge { flex:none; padding:3px 8px; border:1px solid #3d5b9d; border-radius:999px; color:#a9c0ff; background:#172442; font-size:11px; font-weight:650; white-space:nowrap; }
+  .settings-scope-badge[data-kind="device"] { border-color:#376854; color:#92d9b1; background:#14281f; }
+  :root[data-theme="light"] .settings-scope-badge { border-color:#b8c9ef; color:#315eb9; background:#edf3ff; }
+  :root[data-theme="light"] .settings-scope-badge[data-kind="device"] { border-color:#b5d8c4; color:#26714b; background:#edf8f1; }
+  #settingsScope { flex:0 1 320px; max-width:100%; }
+  #settingsScopeRow > .hint { flex:1 1 220px; min-width:180px; margin:0; }
+  #settingsDeviceList { display:flex; flex-direction:column; gap:8px; margin-top:10px; }
+  .settings-device-row { display:flex; align-items:center; gap:12px; padding:12px; border:1px solid var(--line); border-radius:9px; background:var(--panel); }
+  .settings-device-row .device-info { flex:1; min-width:0; }
+  .settings-device-row .device-info strong,.settings-device-row .device-info small { display:block; overflow-wrap:anywhere; }
+  .settings-device-row .device-info small { color:var(--muted); }
+  .settings-tabs-layout { display:grid; grid-template-columns:148px minmax(0,1fr); gap:22px; align-items:stretch; flex:1; min-height:0; margin-top:2px; }
+  .settings-tab-nav { display:flex; flex-direction:column; gap:5px; position:sticky; top:0; }
+  .settings-tab-nav button { text-align:left; padding:9px 10px; background:transparent; color:var(--muted); }
+  .settings-tab-nav button.active { color:var(--fg); border-color:var(--accent); background:var(--panel3); }
+  .settings-tab-nav button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .settings-tab-content { min-width:0; min-height:0; max-height:none; overflow:auto; padding:0 4px 8px 0; }
+  .settings-tab-panel[hidden] { display:none; }
+  #providerConfig { margin: 0 0 16px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  #providerConfig[hidden] { display: none; }
+  .provider-config-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+  .provider-config-head strong { font-size: 12px; }
+  #providerList { display: flex; flex-direction: column; gap: 8px; }
+  #providerEmpty { margin:12px 0 0; padding:16px; border:1px dashed var(--line-strong); border-radius:8px; color:var(--muted); background:var(--bg); }
+  .provider-config-card { padding: 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+  .provider-config-card summary { cursor: pointer; font-size: 12px; color: var(--fg); }
+  .provider-config-card .field { margin: 8px 0; }
+  .provider-config-card .field label { font-size: 10.5px; }
+  .provider-config-card input, .provider-config-card select, .provider-config-card textarea { width: 100%; font-size: 11.5px; }
+  .provider-config-card textarea { min-height: 76px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .provider-config-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .provider-key-state { color: var(--muted2); font-size: 10.5px; }
+  #settingsModal .settings-tab-content { max-width:800px; }
+  #providerConfig { padding:20px; }
+  #providerConfig > .hint { margin:0 0 16px; }
+  .provider-config-head { justify-content:flex-start; gap:8px; }
+  .provider-config-head strong { margin-right:auto; font-size:14px; }
+  .provider-config-head select { width:180px; max-width:42%; }
+  #providerList .provider-config-card { padding:0; border-radius:10px; overflow:hidden; }
+  .provider-config-card summary { padding:14px 16px; font-size:13px; font-weight:600; }
+  .provider-config-card[open] summary { border-bottom:1px solid var(--line); }
+  .provider-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px 16px; padding:16px; }
+  .provider-config-card .field { min-width:0; margin:0; }
+  .provider-config-card .field label { font-size:12px; }
+  .provider-field-wide, .provider-clear-key, .provider-probe, .provider-footer { grid-column:1 / -1; }
+  .provider-config-card input:not([type="checkbox"]), .provider-config-card select, .provider-config-card textarea, .provider-config-head select { min-height:38px; padding:8px 10px; border:1px solid var(--line); border-radius:7px; background:var(--panel2); color:var(--fg); font:inherit; }
+  .provider-config-card textarea { min-height:104px; line-height:1.6; font:12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .provider-clear-key { display:flex; align-items:center; gap:8px; width:fit-content; color:var(--muted); font-size:12px; cursor:pointer; }
+  .provider-config-card .provider-clear-key input { width:15px; height:15px; margin:0; flex:none; accent-color:var(--accent); }
+  .provider-probe { display:grid; grid-template-columns:auto auto 1fr; justify-content:start; gap:8px; align-items:center; }
+  .provider-probe button, .provider-footer button, .provider-config-head button { min-height:38px; padding:8px 12px; white-space:nowrap; }
+  .provider-probe .provider-key-state { grid-column:1 / -1; font-size:12px; overflow-wrap:anywhere; }
+  .provider-probe .provider-key-state:empty { display:none; }
+  .provider-footer { display:flex; justify-content:flex-end; padding-top:12px; border-top:1px solid var(--line); }
+  .provider-footer button { color:var(--muted); }
+  .provider-models { display:flex; flex-direction:column; gap:8px; }
+  .provider-model-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; gap:8px; align-items:center; }
+  .provider-model-row button { min-height:38px; padding:6px 10px; color:var(--muted); }
+  .provider-model-add { align-self:flex-start; margin-top:2px; }
+  .ui-select { position:relative; min-width:0; width:100%; }
+  .ui-select-button { width:100%; min-height:38px; display:flex; align-items:center; justify-content:space-between; gap:12px; text-align:left; padding:8px 10px; background:var(--panel2); border:1px solid var(--line); border-radius:7px; transition:border-color .15s,background .15s,box-shadow .15s; }
+  .ui-select-button:hover:not(:disabled) { background:var(--panel3); border-color:var(--line-strong); }
+  .ui-select-button:focus-visible { border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 18%,transparent); }
+  .ui-select-button:disabled { opacity:.5; cursor:not-allowed; }
+  .ui-select-button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ui-select-button::after { content:"⌄"; color:var(--muted); flex:none; }
+  .choice-menu.ui-select-menu { min-width:0; }
+  .ui-select-menu { z-index:200; max-height:240px; }
+  .provider-config-head .ui-select { width:180px; max-width:42%; }
+  #settingsScopeRow .ui-select { max-width:360px; }
+  .settings-inherit { display:flex; align-items:center; gap:10px; margin:0 0 14px; padding:9px 11px; border:1px solid var(--line); border-radius:8px; background:var(--panel2); }
+  .settings-inherit label { display:flex; align-items:center; gap:8px; flex:none; cursor:pointer; color:var(--fg); }
+  .settings-inherit input { width:15px; height:15px; margin:0; accent-color:var(--accent); }
+  .settings-inherit .hint { margin:0; }
+  .settings-inheritors { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:0 0 14px; color:var(--muted2); font-size:11px; }
+  .settings-inheritors strong { margin-right:3px; color:var(--muted); font-weight:500; }
+  .settings-inheritors .device-tag { padding:2px 7px; border:1px solid var(--line); border-radius:999px; background:var(--panel2); color:var(--muted); }
+  .settings-inheritors .device-tag.offline { opacity:.55; }
+  .model-dialog { width:min(520px,calc(100vw - 32px)); max-height:min(70vh,600px); padding:0; border:1px solid var(--line-strong); border-radius:12px; color:var(--fg); background:var(--panel); box-shadow:0 20px 60px #0006; }
+  .model-dialog::backdrop { background:#0009; }
+  .model-dialog-inner { display:flex; flex-direction:column; max-height:min(70vh,600px); padding:20px; gap:12px; }
+  .model-dialog h3 { margin:0; font-size:16px; }
+  .model-dialog p { margin:0; color:var(--muted); font-size:12px; }
+  .model-dialog-list { overflow:auto; min-height:0; border:1px solid var(--line); border-radius:8px; }
+  .model-dialog-list label { display:flex; align-items:center; gap:10px; padding:9px 12px; cursor:pointer; border-bottom:1px solid var(--line); }
+  .model-dialog-list label:last-child { border-bottom:0; }
+  .model-dialog-list input { width:15px; height:15px; margin:0; accent-color:var(--accent); }
+  .model-dialog-list small { display:block; color:var(--muted); overflow-wrap:anywhere; }
+  .model-dialog-actions { display:flex; justify-content:flex-end; gap:8px; }
+  .model-test-row { display:flex; align-items:center; gap:12px; padding:9px 12px; border-bottom:1px solid var(--line); }
+  .model-test-row:last-child { border-bottom:0; }
+  .model-test-row label { flex:1; min-width:0; padding:0; border:0; }
+  .model-test-status { max-width:45%; font-size:12px; text-align:right; overflow-wrap:anywhere; color:var(--muted); }
+  .model-test-status.ok { color:var(--ok); }
+  .model-test-status.error { color:var(--err); }
+  #agentMarket { margin: 10px 0 16px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: #0b0b0e; }
+  #agentMarket[hidden] { display: none; }
+  .market-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+  .market-tabs button.active { border-color: var(--accent); color: var(--fg); }
+  .config-tabs { display:flex; gap:4px; margin-bottom:18px; padding:4px; width:fit-content; border:1px solid var(--line); border-radius:9px; background:var(--panel2); }
+  .config-tabs button { min-width:76px; padding:7px 18px; border:0; background:transparent; color:var(--muted); }
+  .config-tabs button[aria-selected="true"] { background:var(--panel); color:var(--fg); box-shadow:0 1px 4px #0002; }
+  .config-panel { padding:18px; border:1px solid var(--line); border-radius:10px; background:var(--panel); }
+  .config-panel h3 { margin:0 0 6px; font-size:14px; }
+  .config-panel > .hint { margin:0 0 14px; }
+  #accountSkills { display:flex; flex-direction:column; gap:8px; }
+  #mcpEditor label { display:block; margin-bottom:8px; }
+  #mcpMarket #agentMarket { padding:0; margin:0; border:0; background:transparent; }
+  .market-controls { display: flex; gap: 6px; margin: 8px 0; }
+  .market-controls input { flex: 1; min-width: 0; }
+  #marketResults { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow: auto; }
+  .market-item { display: flex; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+  .market-item > div { flex: 1; min-width: 0; }
+  .market-item strong { display: block; font-size: 11.5px; }
+  .market-item small { display: block; color: var(--muted2); font-size: 10px; overflow-wrap: anywhere; }
+  #mcpConfigInput { width: 100%; min-height: 130px; resize: vertical; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #skillsResults { display:flex; flex-direction:column; gap:6px; max-height:240px; overflow:auto; }
+  #settingsModal .rowbtns { flex:none; align-items:center; justify-content:flex-end; gap:10px; margin-top:0!important; padding-top:14px; border-top:1px solid var(--line); }
+  #settingsModal .rowbtns button { flex:0 0 auto; width:150px; min-height:42px; }
+  @media (max-width:560px) {
+    #settingsModal .card { padding:18px 14px 14px; gap:10px; }
+    #settingsScopeRow { align-items:stretch; flex-direction:column; gap:6px; padding:10px; }
+    #settingsScope { flex:1 1 auto; width:100%; }
+    #settingsScopeRow > .hint { flex:0 0 auto; min-width:0; }
+    .settings-tabs-layout { display:flex; flex-direction:column; gap:8px; min-height:0; }
+    .settings-tab-nav { position:static; flex-direction:row; flex:none; gap:4px; overflow-x:auto; padding:2px 2px 7px; border-bottom:1px solid var(--line); scrollbar-width:thin; }
+    .settings-tab-nav button { flex:none; white-space:nowrap; padding:7px 10px; font-size:12px; }
+    .settings-tab-content { flex:1; max-height:none; }
+    .provider-config-head { flex-wrap:wrap; }
+    #providerConfig { padding:14px; }
+    .provider-fields { grid-template-columns:minmax(0,1fr); gap:12px; padding:14px; }
+    .provider-probe { grid-template-columns:auto auto; justify-content:start; }
+    .provider-model-row { grid-template-columns:minmax(0,1fr) auto; }
+    .provider-model-row input:nth-child(2) { grid-column:1; }
+    .provider-model-row button { grid-column:2; grid-row:1 / 3; }
+    #settingsModal .rowbtns button { width:auto; min-width:112px; }
+  }
+  @media (max-width:560px) { #windowControls { gap:0; margin-left:0; } #windowControls button { width:24px; } }
   .sep { display: flex; align-items: center; gap: 10px; color: var(--muted2); font-size: 11.5px; margin: 14px 0; }
   .sep::before, .sep::after { content: ""; flex: 1; height: 1px; background: var(--line); }
   .tabs { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 14px; background: #121216; }
@@ -541,7 +814,10 @@
     header input { max-width: none; }
     .brand-name { display: none; }
     #userChip { display: none; }
-    #deviceChip { max-width: 122px; }
+    #deviceChip { max-width: min(44vw, 184px); min-width: 0; flex: 0 1 auto; padding: 5px 7px; gap: 5px; }
+    #findBtn, #themeBtn { display:none; }
+    #settingsBtn, #menuBtn { flex:none; }
+    #settingsBtn { display:grid; width:32px; min-width:32px; }
     .status { gap: 4px; }
     #findBar { left: 8px; right: 8px; }
     #findBar input { flex: 1; width: auto; min-width: 0; }
@@ -550,16 +826,34 @@
     .workspace-chip { display: none; }
     #menuBtn { display: inline-block; }
     .status span { display: none; }
-    main { grid-template-columns: 1fr; position: relative; overflow: hidden; }
+    main { grid-template-columns: minmax(0, 1fr); position: relative; overflow: hidden; min-width: 0; }
     aside { position: absolute; inset: 0 auto 0 0; width: min(82%, 300px); z-index: 20; transform: translateX(-102%); transition: transform .18s ease; box-shadow: 0 0 24px #000a; }
     body.menu-open aside { transform: translateX(0); }
     body.menu-open #scrim { display: block; position: fixed; inset: 46px 0 0; z-index: 10; background: #0007; }
     #setup { padding: 8px 10px; }
     #log { padding: 16px 14px 20px; }
     #chatBar { padding: 0 10px; }
-    #infoPanel { position: fixed; right: 0; top: 46px; bottom: 0; width: min(310px, 88vw); z-index: 30; box-shadow: -20px 0 50px #000a; }
+    #infoPanel { position: fixed; inset:46px 0 0 auto; width: min(var(--side-panel-width, 310px), 88vw); z-index: 30; box-shadow: -20px 0 50px #000a; transition:transform .2s ease, visibility .2s ease; }
+    #infoPanel[hidden] { display:flex!important; visibility:hidden; transform:translateX(calc(100% + 24px)); pointer-events:none; }
+    #infoPanel:not([hidden]) { transform:translateX(0); }
+    #sidePanelScrim { display:block; position:fixed; inset:46px 0 0; z-index:29; background:#0007; opacity:0; pointer-events:none; transition:opacity .2s ease; }
+    body.side-panel-open #sidePanelScrim { opacity:1; pointer-events:auto; }
+    .chat.side-panel-visible { grid-template-columns: 1fr; }
+    .chat.remote-mode-sidebar { grid-template-columns: 1fr; }
+    .chat.remote-mode-sidebar #infoPanel { position: fixed; inset:84px 0 0 auto; width: min(var(--side-panel-width, 420px), 92vw); z-index: 30; box-shadow: -20px 0 50px #000a; }
+    .chat.remote-mode-float #remoteDesktopPanel { min-width: 0; min-height: 0; width: calc(100% - 16px); height: min(70%, 560px); left: 8px; top: 8px; }
+    .remote-desktop-modes button { padding: 3px 5px; font-size: 10px; }
     form.composer { padding: 10px 10px 12px; }
+    .chat, #log, form.composer, .composer-box, .composer-bar, .composer-actions { min-width: 0; max-width: 100%; }
+    .chat { width: 100%; grid-template-columns: minmax(0, 1fr); }
+    .chat.side-panel-visible, .chat.remote-mode-sidebar { grid-template-columns: minmax(0, 1fr); }
+    form.composer { width: 100%; box-sizing: border-box; }
+    .composer-box { width: 100%; }
     .composer-hint { display: none; }
+    #modelChip { flex:1 1 auto; min-width:0; max-width:none; }
+    #approvalModeChip, #planModeChip { width:36px; min-width:36px; height:34px; padding:6px; flex:none; justify-content:center; }
+    #approvalModeChip .approval-chip-label, #approvalModeChip svg:last-child, #planModeChip .plan-chip-label { display:none; }
+    #approvalModeChip svg, #planModeChip svg { width:16px; height:16px; }
     .composer-bar { justify-content: flex-end; }
     .kbd-hints { display: none; }
     #findBar {
@@ -578,32 +872,135 @@
 
   .jump-bottom { right: 16px; bottom: 96px; }
   }
+  :root[data-theme="light"] {
+    --bg:#f6f7f9; --panel:#fff; --panel2:#f0f2f6; --panel3:#e7ebf2;
+    --line:#e0e4eb; --line-strong:#cbd2dd; --fg:#202734; --muted:#586273; --muted2:#778294;
+    --accent:#3568d4; --accent2:#315eb9; --ok:#168553; --warn:#9b680d; --err:#bd3b52;
+    color-scheme:light;
+  }
+  :root[data-theme="light"] ::selection { background:#3568d438; }
+  :root[data-theme="light"] ::-webkit-scrollbar-thumb { background:#c5ccd7; }
+  :root[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background:#aab4c3; }
+  :root[data-theme="light"] header,
+  :root[data-theme="light"] .device-menu,
+  :root[data-theme="light"] .device-chip,
+  :root[data-theme="light"] .workspace-chip,
+  :root[data-theme="light"] #infoPanel,
+  :root[data-theme="light"] .side-tabs,
+  :root[data-theme="light"] .sheet,
+  :root[data-theme="light"] .card,
+  :root[data-theme="light"] .provider-config-card,
+  :root[data-theme="light"] .market-item,
+  :root[data-theme="light"] .tabs,
+  :root[data-theme="light"] .composer-box,
+  :root[data-theme="light"] .md-table,
+  :root[data-theme="light"] .code,
+  :root[data-theme="light"] .q-item-card,
+  :root[data-theme="light"] .ctx-menu,
+  :root[data-theme="light"] .remote-desktop-head,
+  :root[data-theme="light"] #providerConfig,
+  :root[data-theme="light"] #agentMarket { background-color:var(--panel)!important; }
+  :root[data-theme="light"] #chatBar,
+  :root[data-theme="light"] .device-menu .dm-head,
+  :root[data-theme="light"] .device-menu .dm-foot,
+  :root[data-theme="light"] .code-head,
+  :root[data-theme="light"] .md-table th,
+  :root[data-theme="light"] .queue-bulk,
+  :root[data-theme="light"] .side-tabs button.active,
+  :root[data-theme="light"] .remote-desktop-modes button.active,
+  :root[data-theme="light"] .tabs button.on,
+  :root[data-theme="light"] .mini.on,
+  :root[data-theme="light"] .jump-bottom { background-color:var(--panel2)!important; }
+  :root[data-theme="light"] .device-menu li:hover,
+  :root[data-theme="light"] .device-menu li.on,
+  :root[data-theme="light"] #sessions li:hover,
+  :root[data-theme="light"] #sessions li.active,
+  :root[data-theme="light"] .s-acts,
+  :root[data-theme="light"] .s-act:hover,
+  :root[data-theme="light"] .ip-row:hover,
+  :root[data-theme="light"] .msg.user,
+  :root[data-theme="light"] .msg-actions button,
+  :root[data-theme="light"] .msg .body.md code,
+  :root[data-theme="light"] .model-chip,
+  :root[data-theme="light"] .empty-state .empty-logo,
+  :root[data-theme="light"] .q-item-card,
+  :root[data-theme="light"] .ctx-menu button:hover,
+  :root[data-theme="light"] .q-item-card pre,
+  :root[data-theme="light"] .approval pre,
+  :root[data-theme="light"] kbd { background-color:var(--panel2)!important; }
+  :root[data-theme="light"] .s-acts { background-image:linear-gradient(90deg,transparent,#e7ebf2 34%)!important; }
+  :root[data-theme="light"] .ask,
+  :root[data-theme="light"] .q-item-card.question { background-color:#edf3ff!important; border-color:#c9d8f5; }
+  :root[data-theme="light"] .approval { background-color:#fbf4e5!important; border-color:#e8d6ad; }
+  :root[data-theme="light"] .error { background-color:#fbecef!important; border-color:#edc5cd; color:#702638; }
+  :root[data-theme="light"] .error-title { color:#a02c43; }
+  :root[data-theme="light"] .error-body { color:#702638; }
+  :root[data-theme="light"] .lvl.l1 { color:#79520b; background:#fbf2df; border-color:#e5d2a6; }
+  :root[data-theme="light"] .lvl.l2 { color:#992d42; background:#fbe9ec; border-color:#e9bdc6; }
+  :root[data-theme="light"] .lvl.l3 { color:#5a3a91; background:#f2edfb; border-color:#d8caef; }
+  :root[data-theme="light"] .badge-pill { background:#fbf2df; border-color:#e5d2a6; }
+  :root[data-theme="light"] .badge-pill:hover { background:#f5e8c8; border-color:#d8bd7d; }
+  :root[data-theme="light"] .s-act.del:hover,
+   :root[data-theme="light"] #sendBtn.stopping,
+  :root[data-theme="light"] .ctx-menu button.danger { background-color:#fbe9ec; border-color:#e9bdc6; color:#a02d42; }
+  :root[data-theme="light"] #sideFilePreview,
+  :root[data-theme="light"] #terminalContainer { background:#f2f4f7; }
+  :root[data-theme="light"] .code code { color:#263247; }
+  :root[data-theme="light"] .code .tok-kw { color:#2459ae; }
+  :root[data-theme="light"] .code .tok-str { color:#247346; }
+  :root[data-theme="light"] .code .tok-com { color:#697487; }
+  :root[data-theme="light"] .code .tok-num { color:#945b13; }
+  :root[data-theme="light"] input:focus,
+  :root[data-theme="light"] textarea:focus,
+  :root[data-theme="light"] .composer-box:focus-within { border-color:#91aade; }
+  :root[data-theme="light"] .modal { background:#24314955; }
+  :root[data-theme="light"] #toast { background:#263246; color:#fff; }
+  .theme-btn { width:30px; padding:6px 0; display:grid; place-items:center; font-size:15px; }
+  /* Navigation overlays the message grid cell, so panels and composer resizing stay aligned. */
+  #log { padding-left: max(44px, calc((100% - 840px) / 2)); }
+  #jumpBottom { position: relative; grid-column: 1; grid-row: 2; place-self: end center; left: auto; right: auto; bottom: auto; margin: 0 0 12px; }
+  .round-nav { grid-column: 1; grid-row: 2; position: relative; z-index: 4; align-self: stretch; width: 32px; min-height: 0; overflow: auto; display: flex; flex-direction: column; margin: 12px 0; scrollbar-width: none; }
+  .round-nav::-webkit-scrollbar { display: none; }
+  .round-nav-track { margin-block: auto; }
+  .round-tick { display: flex; align-items: center; width: 30px; height: 16px; padding: 0 8px; border: 0; border-radius: 3px; background: transparent; }
+  .round-tick::before { content: ""; display: block; width: 9px; height: 3px; border-radius: 2px; background: var(--muted2); opacity: .35; transition: width .12s, opacity .12s; }
+  .round-tick.visited::before { opacity: .7; }
+  .round-tick[aria-current="true"]::before, .round-tick:hover::before, .round-tick:focus-visible::before { width: 22px; opacity: 1; background: var(--fg); }
+  .round-tick[aria-current="true"], .round-tick:hover, .round-tick:focus-visible { width: 32px; padding-right: 2px; background: transparent; }
+  .round-tick:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .round-preview { position: fixed; z-index: 45; width: min(360px, calc(100vw - 32px)); padding: 14px 16px; border: 1px solid var(--line-strong); border-radius: 12px; color: var(--fg); background: var(--panel); box-shadow: 0 8px 24px #0003; pointer-events: none; }
+  .round-preview strong { display: block; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .round-preview p { margin: 6px 0 0; font-size: 12px; line-height: 1.6; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+  .round-nav[hidden], .round-preview[hidden], .chat.remote-mode-center .round-nav, .chat.remote-mode-center #jumpBottom { display: none; }
 </style>
-  <script type="module" crossorigin src="/assets/index-Q7bNrzDg.js"></script>
+  <script type="module" crossorigin src="/assets/index-Z8tu_IjG.js"></script>
 </head>
 <body>
 <div class="app">
-  <header>
+  <header id="appHeader">
     <button id="menuBtn" title="会话列表" aria-label="会话列表">☰</button>
     <div class="brand"><span class="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs><linearGradient id="hbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1b1e2a"/><stop offset="1" stop-color="#08080b"/></linearGradient><linearGradient id="hs" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#a9c0ff"/></linearGradient></defs><rect width="1024" height="1024" rx="228" fill="url(#hbg)"/><path d="M650 255C650 160 555 155 500 155C395 155 345 215 345 305C345 395 445 428 512 445C595 468 670 505 670 600C670 695 590 745 500 745C405 745 345 700 345 620" transform="translate(5 62)" fill="none" stroke="url(#hs)" stroke-width="120" stroke-linecap="round"/></svg></span><span class="brand-name">Sound<em>er</em></span></div>
-    <button id="deviceChip" class="device-chip" hidden title="当前设备（点击切换）"><i id="deviceDot"></i><span class="d-name" id="deviceName">设备</span></button>
+    <span id="headerPageTitle" hidden>设置</span>
+    <button id="deviceChip" class="device-chip" hidden title="点击切换执行设备" aria-label="选择执行设备"><i id="deviceDot"></i><span class="d-label">设备</span><span class="d-name" id="deviceName">未选择</span><span class="d-chevron" aria-hidden="true">▾</span></button>
     <button id="wsChip" class="workspace-chip" hidden title="当前会话的工作区（点击复制）"></button>
     <button id="userChip" hidden title="账号">账号</button>
     <button id="approvalBadge" class="badge-pill" hidden title="待处理的审批/提问">0</button>
     <button id="findBtn" class="icon-btn" title="在会话内搜索（⌘F）" aria-label="搜索">⌕</button>
+    <button id="themeBtn" class="icon-btn theme-btn" type="button" title="切换主题" aria-label="切换主题">☾</button>
     <button id="settingsBtn" class="icon-btn" title="设置" aria-label="设置">⚙</button>
     <button class="status" id="connBtn" type="button" title="点击重连"><i id="conn"></i><span id="connText">未连接</span></button>
+    <div id="windowControls" aria-label="窗口控制" hidden>
+      <button id="windowMinimise" type="button" title="最小化" aria-label="最小化">−</button>
+      <button id="windowMaximise" type="button" title="最大化" aria-label="最大化">□</button>
+      <button id="windowClose" type="button" title="关闭" aria-label="关闭">×</button>
+    </div>
   </header>
-  <div id="setup" hidden>
-    <input id="api" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="服务器地址，如 https://sounder.example.com（仅首次连接需要）">
-    <button id="applyApi" class="primary">连接</button>
-  </div>
   <div id="deviceMenu" class="device-menu" hidden>
     <div class="dm-head"><span class="dm-title">设备</span><span class="dm-quota" id="deviceQuota"></span></div>
     <ul id="deviceList"></ul>
     <div class="dm-foot">
-      <button id="addComputer" type="button">＋ Computer</button>
-      <button id="addSandbox" type="button">＋ Sandbox</button>
+      <button id="addSandbox" type="button">＋ 云端沙箱</button>
+      <button id="addLocalSandbox" type="button" hidden>＋ 本地沙箱</button>
     </div>
   </div>
   <main>
@@ -622,7 +1019,7 @@
         <span class="cb-sep">/</span>
         <span class="cb-title" id="cbTitle">未命名会话</span>
         <span class="cb-spacer"></span>
-        <button id="infoBtn" class="icon-btn" type="button" title="会话信息（⌘I）" aria-label="会话信息">ⓘ</button>
+        <button id="sidebarToggleBtn" class="icon-btn sidebar-toggle" type="button" title="切换侧边栏（⌘I）" aria-label="切换侧边栏" aria-expanded="false"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2" width="13" height="12" rx="1.5"/><path d="M6 2v12"/></svg></button>
       </div>
       <div id="log">
         <div class="empty-state">
@@ -642,6 +1039,8 @@
         <button id="findNext" type="button" title="下一个">↓</button>
         <button id="findClose" type="button" title="关闭">×</button>
       </div>
+      <nav id="roundNav" class="round-nav" aria-label="对话轮次导航" hidden></nav>
+      <div id="roundPreview" class="round-preview" role="tooltip" hidden><strong></strong><p></p></div>
       <button id="jumpBottom" class="jump-bottom" type="button" hidden>↓ 最新消息</button>
       <form class="composer" id="composer">
         <div class="composer-box">
@@ -650,27 +1049,62 @@
             <span class="composer-hint">Enter 发送 · Shift+Enter 换行</span>
             <div class="composer-actions">
               <button id="modelChip" class="model-chip" type="button" title="默认模型（点击修改）">默认模型</button>
-              <button id="exportBtn" class="icon-btn" type="button" title="导出为 Markdown" aria-label="导出">⇩</button>
-              <button id="stopBtn" type="button" hidden>停止</button>
-              <button class="primary send" id="sendBtn" disabled title="发送" aria-label="发送">↑</button>
+              <button id="approvalModeChip" class="model-chip" type="button" aria-label="审批模式" aria-haspopup="menu" aria-expanded="false" title="切换审批模式"></button>
+              <button id="planModeChip" class="model-chip" type="button" aria-label="规划模式" aria-pressed="false" title="只读分析并生成任务计划"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 2.5h6.5A1.5 1.5 0 0 1 13 4v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1.5 1.5 0 0 1 1.5-1.5Z" stroke="currentColor" stroke-width="1.2"/><path d="M6 2.5v2h4v-2M5.5 7.5h5M5.5 10h5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg><span class="plan-chip-label">规划模式</span></button>
+              <button class="primary send" id="sendBtn" type="button" disabled title="发送" aria-label="发送">↑</button>
             </div>
           </div>
         </div>
       </form>
       <aside id="infoPanel" hidden>
-        <div class="ip-head"><span>会话信息</span><button class="icon-btn" id="infoClose" type="button" aria-label="关闭">×</button></div>
-        <div class="ip-rows" id="infoRows"></div>
+        <div class="side-resize-handle" id="sideResizeHandle" role="separator" aria-orientation="vertical" aria-label="拖动以调整侧栏宽度" title="拖动以调整侧栏宽度"></div>
+        <div class="side-tabs" role="tablist" aria-label="对话侧栏">
+          <button type="button" data-side-tab="files" role="tab" class="active" aria-selected="true">文件</button>
+          <button type="button" data-side-tab="terminal" role="tab">终端</button>
+          <button type="button" data-side-tab="desktop" role="tab">桌面</button>
+          <button type="button" data-side-tab="plan" role="tab">任务</button>
+          <button type="button" data-side-tab="info" role="tab" aria-selected="false">信息</button>
+          <button class="icon-btn" id="infoClose" type="button" aria-label="关闭侧栏">×</button>
+        </div>
+        <div id="sidePanelBody" data-active-tab="files">
+          <div class="side-pane active" id="sideFilesPane" role="tabpanel">
+            <div id="sideFilesPath"><button id="sideFilesUp" type="button" title="上级目录">↑</button><span id="sideFilesBreadcrumb">工作区</span><button id="sideFilesRefresh" type="button" title="刷新">↻</button></div>
+            <div id="sideFilesList"></div>
+            <textarea id="sideFilePreview" readonly aria-label="文件预览"></textarea>
+          </div>
+          <div class="side-pane" id="sideTerminalPane" role="tabpanel"><div id="terminalContainer" aria-label="交互终端"></div></div>
+          <div class="side-pane" id="sideDesktopPane" role="tabpanel">
+            <div id="sideDesktopPlaceholder">桌面尚未打开。</div>
+            <div id="remoteDesktopPanel" hidden>
+              <div class="remote-desktop-head"><span>远程桌面</span><div class="remote-desktop-modes" role="group" aria-label="远程桌面布局"><button type="button" data-remote-mode="center" class="active" title="显示在中央区域">中央</button><button type="button" data-remote-mode="sidebar" title="显示在侧边栏">侧边栏</button><button type="button" data-remote-mode="float" title="显示为浮动窗口">浮窗</button></div><button id="remoteDesktopClose" class="icon-btn" type="button" title="关闭远程桌面" aria-label="关闭远程桌面">×</button></div>
+              <iframe id="remoteDesktopFrame" title="KasmVNC 远程桌面" allow="clipboard-read; clipboard-write; fullscreen" allowfullscreen></iframe>
+              <div class="remote-desktop-resize" id="remoteDesktopResize" title="拖动以调整窗口大小"></div>
+            </div>
+          </div>
+          <div class="side-pane" id="sidePlanPane" role="tabpanel">
+            <div class="ip-head"><span id="planTitle">任务清单</span><span id="planModeStatus" class="hint">当前无计划</span></div>
+            <ol id="planTasks" class="plan-tasks"></ol>
+            <button id="approvePlan" class="primary" type="button" hidden>批准并执行</button>
+          </div>
+          <div class="side-pane" id="sideInfoPane" role="tabpanel"><div class="ip-head"><span>会话信息</span></div><div class="ip-rows" id="infoRows"></div></div>
+        </div>
       </aside>
     </section>
   </main>
 </div>
 <div id="scrim"></div>
+<div id="sidePanelScrim" aria-hidden="true"></div>
 
 <div class="modal" id="authModal" hidden>
   <div class="card">
     <div class="auth-logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs><linearGradient id="lbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1b1e2a"/><stop offset="1" stop-color="#08080b"/></linearGradient><linearGradient id="ls" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#a9c0ff"/></linearGradient></defs><rect width="1024" height="1024" rx="228" fill="url(#lbg)"/><path d="M650 255C650 160 555 155 500 155C395 155 345 215 345 305C345 395 445 428 512 445C595 468 670 505 670 600C670 695 590 745 500 745C405 745 345 700 345 620" transform="translate(5 62)" fill="none" stroke="url(#ls)" stroke-width="120" stroke-linecap="round"/></svg></div>
     <h2>登录 Sounder</h2>
     <p class="sub" id="authSub">使用邮箱密码，或 Google / GitHub 账号。</p>
+    <div id="setup" hidden>
+      <label for="api">服务端地址</label>
+      <input id="api" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="https://sounder.example.com">
+      <button id="applyApi" class="primary" type="button">连接</button>
+    </div>
     <div class="tabs" id="authTabs">
       <button data-tab="login" class="on">登录</button>
       <button data-tab="register">注册</button>
@@ -702,44 +1136,104 @@
 
 <div class="modal" id="settingsModal" hidden>
   <div class="card">
-    <h2>设置</h2>
-    <p class="sub">这里的值用于新建会话，保存在本机。</p>
-    <div class="field">
-      <label>默认模型</label>
-      <input id="setModel" placeholder="provider/model，如 minimax-cn/MiniMax-M3" autocapitalize="off" autocorrect="off">
-    </div>
-    <div class="field">
-      <label>工作区（留空则用 Worker 默认目录）</label>
-      <input id="setWorkspace" placeholder="/Users/me/code/project" autocapitalize="off" autocorrect="off">
-    </div>
-    <div class="field">
-      <label>离线设备</label>
-      <div class="hint" style="display:flex;align-items:center;gap:8px">
-        <span id="staleInfo">—</span>
-        <button id="pruneBtn" class="mini" type="button">清理</button>
+    <div id="settingsPageHead"><div><h2>设置</h2><p class="sub">系统配置作为默认值；每台设备都可分别继承或覆盖模型、MCP、Skill 和审批模式。</p></div><button type="button" id="settingsClose" aria-label="关闭设置">完成</button></div>
+    <div class="field" id="serverApiField" hidden><label for="serverApi">服务端 API 地址</label><div class="api-endpoint-row"><input id="serverApi" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="http://82.156.132.143:8000"><button class="primary" id="serverApiConnect" type="button">连接</button></div><p class="hint">桌面客户端会保存此地址，并用它连接账号、设备和会话服务。</p></div>
+    <div id="settingsScopeRow" class="field"><label for="settingsScope">配置范围</label><span id="settingsScopeBadge" class="settings-scope-badge" data-kind="system">系统默认</span><select id="settingsScope"><option value="account">系统配置（所有设备默认继承）</option></select><span class="hint" id="settingsDeviceContext"></span></div>
+    <div class="settings-tabs-layout">
+      <nav class="settings-tab-nav" role="tablist" aria-orientation="vertical" aria-label="设置分类">
+        <button type="button" class="active" role="tab" aria-selected="true" data-settings-tab="model">模型</button>
+        <button type="button" role="tab" aria-selected="false" data-settings-tab="mcp">MCP</button>
+        <button type="button" role="tab" aria-selected="false" data-settings-tab="skills">Skill</button>
+        <button type="button" role="tab" aria-selected="false" data-settings-tab="approval">审批</button>
+        <button type="button" role="tab" aria-selected="false" data-settings-tab="workspace">工作区</button>
+        <button type="button" role="tab" aria-selected="false" data-settings-tab="devices">设备</button>
+      </nav>
+      <div class="settings-tab-content">
+        <section id="settingsPanelModel" class="settings-tab-panel" role="tabpanel">
+          <div class="settings-inherit" id="modelInheritance" hidden><label><input id="inheritModels" type="checkbox">继承系统模型配置</label><span class="hint">关闭后，此设备使用自己的服务商和默认模型。</span></div>
+          <div class="settings-inheritors" id="modelInheritedDevices" hidden></div>
+          <div id="providerConfig">
+            <div class="provider-config-head"><strong>模型服务商</strong><select id="providerPreset" aria-label="选择服务商预设"></select><button id="addProvider" type="button">添加</button></div>
+            <p class="hint">密钥不会回显；留空会保留已保存的密钥。</p>
+            <div id="providerList"></div>
+          </div>
+          <div class="field"><label>默认模型</label><select id="setModel"></select></div>
+        </section>
+        <section id="settingsPanelMcp" class="settings-tab-panel" role="tabpanel" hidden>
+          <div class="settings-inherit" id="mcpInheritance" hidden><label><input id="inheritMcp" type="checkbox">继承系统 MCP 配置</label><span class="hint">关闭后，可单独编辑此设备的 MCP 服务。</span></div>
+          <div class="settings-inheritors" id="mcpInheritedDevices" hidden></div>
+          <div class="config-tabs" role="tablist" aria-label="MCP 配置">
+            <button type="button" id="mcpTabMy" role="tab" aria-controls="mcpMy" aria-selected="true" data-config-group="mcp" data-config-tab="my">我的</button>
+            <button type="button" id="mcpTabMarket" role="tab" aria-controls="mcpMarket" aria-selected="false" data-config-group="mcp" data-config-tab="market">市场</button>
+          </div>
+          <div id="mcpMy" class="config-panel" role="tabpanel" aria-labelledby="mcpTabMy">
+            <h3>我的 MCP</h3><p class="hint">编辑当前配置范围的 MCP 服务，保存设置后生效。</p>
+            <div id="mcpEditor"><label for="mcpConfigInput" class="hint">MCP 配置（JSON）</label><textarea id="mcpConfigInput" spellcheck="false" placeholder='{"mcpServers":{}}'></textarea></div>
+          </div>
+          <div id="mcpMarket" class="config-panel" role="tabpanel" aria-labelledby="mcpTabMarket" hidden>
+           <div id="agentMarket">
+            <div class="provider-config-head"><strong>MCP Registry</strong></div>
+            <div class="market-controls"><input id="marketQuery" placeholder="搜索 MCP 服务器" autocapitalize="off" autocorrect="off"><button id="marketSearch" type="button">搜索</button></div>
+            <div id="marketResults"><p class="hint">搜索官方 MCP Registry，或直接编辑自己的服务配置。</p></div>
+            <p class="hint">添加后请检查 MCP 地址和所需权限。</p>
+           </div>
+          </div>
+        </section>
+        <section id="settingsPanelSkills" class="settings-tab-panel" role="tabpanel" hidden>
+          <div class="settings-inherit" id="skillsInheritance" hidden><label><input id="inheritSkills" type="checkbox">继承系统 Skill 配置</label><span class="hint">关闭后，此设备可单独安装或移除 Skill。</span></div>
+          <div class="settings-inheritors" id="skillsInheritedDevices" hidden></div>
+          <div class="config-tabs" role="tablist" aria-label="Skill 配置">
+            <button type="button" id="skillsTabMy" role="tab" aria-controls="skillsMy" aria-selected="true" data-config-group="skills" data-config-tab="my">我的</button>
+            <button type="button" id="skillsTabMarket" role="tab" aria-controls="skillsMarket" aria-selected="false" data-config-group="skills" data-config-tab="market">市场</button>
+          </div>
+          <div id="skillsMy" class="config-panel" role="tabpanel" aria-labelledby="skillsTabMy"><h3>我的 Skill</h3><p class="hint" id="skillsMyHint"></p><div id="accountSkills"></div></div>
+          <div id="skillsMarket" class="config-panel" role="tabpanel" aria-labelledby="skillsTabMarket" hidden>
+            <div class="provider-config-head"><strong>Skills 市场</strong></div>
+            <div class="market-controls"><input id="skillsQuery" placeholder="搜索 Skill" autocapitalize="off" autocorrect="off"><button id="skillsSearch" type="button">搜索</button></div>
+            <div id="skillsResults"><p class="hint">搜索 skills.sh，选择 Skill 后添加到当前 Worker。</p></div>
+            <p class="hint">安装前请检查 Skill 内容与所需权限。</p>
+          </div>
+        </section>
+        <section id="settingsPanelApproval" class="settings-tab-panel" role="tabpanel" hidden>
+          <div class="settings-inherit" id="approvalModeInheritance" hidden><label><input id="inheritApproval" type="checkbox">继承系统审批模式</label><span class="hint">关闭后，此设备使用单独的审批模式。</span></div>
+          <div class="field"><label for="approvalMode">工具调用审批模式</label>
+            <select id="approvalMode">
+              <option value="standard">标准：按风险分级询问（推荐）</option>
+              <option value="confirm-all">每次操作都询问</option>
+              <option value="auto-safe">自动执行常规操作，高危与网络操作仍询问</option>
+            </select>
+            <p class="hint" id="approvalModeHint">读取操作自动通过；写入限制在工作区；命令和网络操作按风险请求审批。</p>
+          </div>
+          <div class="settings-inheritors" id="approvalInheritedDevices" hidden></div>
+        </section>
+        <section id="settingsPanelWorkspace" class="settings-tab-panel" role="tabpanel" hidden>
+          <div class="field"><label>工作区（留空则用 Worker 默认目录）</label><input id="setWorkspace" placeholder="/Users/me/code/project" autocapitalize="off" autocorrect="off"></div>
+          <p class="hint">工作区路径用于新建会话，保存在本机。</p>
+        </section>
+        <section id="settingsPanelDevices" class="settings-tab-panel" role="tabpanel" hidden>
+          <div class="field" id="deviceAccessSection"><label>设备访问端</label><p class="hint">控制桌面端、Web 和移动端可访问哪些设备。设备可继承系统默认，或单独设置。</p>
+            <div id="systemDeviceAccess">
+              <div class="settings-inherit"><strong>沙箱默认</strong><label><input id="accessSandboxDesktop" type="checkbox">桌面端</label><label><input id="accessSandboxWeb" type="checkbox">Web</label><label><input id="accessSandboxMobile" type="checkbox">移动端</label></div>
+              <div class="settings-inherit"><strong>本地电脑默认</strong><label><input id="accessComputerDesktop" type="checkbox" checked disabled>桌面端（固定开启）</label><label><input id="accessComputerWeb" type="checkbox">Web</label><label><input id="accessComputerMobile" type="checkbox">移动端</label></div>
+            </div>
+            <div id="deviceSpecificAccess" hidden>
+              <div class="settings-inherit"><label><input id="inheritDeviceAccess" type="checkbox">继承系统访问默认</label></div>
+              <div class="settings-inherit"><strong>此设备允许</strong><label><input id="accessDeviceDesktop" type="checkbox">桌面端</label><label><input id="accessDeviceWeb" type="checkbox">Web</label><label><input id="accessDeviceMobile" type="checkbox">移动端</label></div>
+              <p class="hint" id="deviceAccessHint"></p>
+            </div>
+          </div>
+          <div class="field"><label>此账号的设备</label><p class="hint">设备默认继承系统配置；可在设备配置中分别覆盖模型、MCP、Skill 或访问端。</p><div id="settingsDeviceList"></div></div>
+          <div class="field"><label>离线设备</label><div class="hint" style="display:flex;align-items:center;gap:8px"><span id="staleInfo">—</span><button id="pruneBtn" class="mini" type="button">清理</button></div></div>
+          <div class="field"><label>并发上限</label><div class="hint" id="setCapacity">—</div></div>
+          <div class="field"><label>云端设备配额</label><div class="hint" id="setQuota">—</div></div>
+          <div id="adminQuota" hidden>
+            <div class="sep">管理员</div>
+            <div class="field"><label>用户邮箱</label><input id="quotaEmail" placeholder="user@example.com" autocapitalize="off" autocorrect="off"></div>
+            <div class="admin-grid"><div class="field"><label>云端设备数</label><input id="quotaMaxDevices" type="number" min="1"></div><div class="field"><label>vCPU</label><input id="quotaCpu" type="number" min="1"></div><div class="field"><label>内存 MB</label><input id="quotaMem" type="number" min="512"></div><div class="field"><label>磁盘 GB</label><input id="quotaDisk" type="number" min="1"></div></div>
+            <button type="button" id="saveQuota">更新该用户配额</button>
+          </div>
+        </section>
       </div>
-    </div>
-    <div class="field">
-      <label>并发上限</label>
-      <div class="hint" id="setCapacity">—</div>
-    </div>
-    <div class="field">
-      <label>云端设备配额</label>
-      <div class="hint" id="setQuota">—</div>
-    </div>
-    <div id="adminQuota" hidden>
-      <div class="sep">管理员</div>
-      <div class="field">
-        <label>用户邮箱</label>
-        <input id="quotaEmail" placeholder="user@example.com" autocapitalize="off" autocorrect="off">
-      </div>
-      <div class="admin-grid">
-        <div class="field"><label>云端设备数</label><input id="quotaMaxDevices" type="number" min="1"></div>
-        <div class="field"><label>vCPU</label><input id="quotaCpu" type="number" min="1"></div>
-        <div class="field"><label>内存 MB</label><input id="quotaMem" type="number" min="512"></div>
-        <div class="field"><label>磁盘 GB</label><input id="quotaDisk" type="number" min="1"></div>
-      </div>
-      <button type="button" id="saveQuota">更新该用户配额</button>
     </div>
     <div class="rowbtns" style="margin-top:16px">
       <button id="resetSettings">恢复默认</button>

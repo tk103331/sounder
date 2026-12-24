@@ -6,6 +6,8 @@ resources:
   - config.yaml
   - postgres.yaml
   - redis.yaml
+  - minio.yaml
+  - minio-init.yaml
   - gateway.yaml
   - server.yaml
   - web.yaml

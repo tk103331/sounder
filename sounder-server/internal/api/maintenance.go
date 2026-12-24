@@ -34,11 +34,27 @@ func (s *Server) pruneDevices(ctx context.Context, userID string, olderThan time
 
 	removed := 0
 	for _, d := range devices {
+		// Local devices may be offline for long periods while retaining their
+		// device-scoped settings. They are re-registered by the desktop client.
+		if d.WorkerType == "local-sandbox" || d.WorkerType == "local-computer" || d.WorkerType == "personal-computer" {
+			continue
+		}
+		// Scheduled pruning has no user confirmation, so keep provisioned cloud
+		// devices and their persistent volumes for explicit removal by the owner.
+		if olderThan > 0 && s.prov != nil && s.prov.Enabled() && d.Kind == "cloud" {
+			continue
+		}
 		if online[d.WorkerID] || used[d.WorkerID] > 0 {
 			continue
 		}
 		if olderThan > 0 && time.Since(d.LastSeenAt) < olderThan {
 			continue
+		}
+		if olderThan == 0 && s.prov != nil && s.prov.Enabled() && d.Kind == "cloud" {
+			if err := s.prov.Delete(ctx, d.WorkerID); err != nil {
+				log.Printf("prune: failed to delete provisioned device %s: %v", d.ID, err)
+				continue
+			}
 		}
 		if err := s.store.DeleteDevice(d.ID, userID); err == nil {
 			removed++

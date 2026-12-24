@@ -1,26 +1,32 @@
 # Sounder Desktop
 
-Wails v3 壳。**UI 与 Worker 分离**：壳只负责启停 Worker、把 endpoint 注入页面，Agent 逻辑全在 Worker。
+Wails v3 客户端内置原生 Worker。UI 与 Worker 以独立进程运行，使用同一个桌面可执行文件；本地电脑的操作系统和 CPU 架构与客户端一致。
 
 ```
 Wails 进程
- ├─ 启停 Worker（容器 / 进程）
+ ├─ 本地电脑：自身 --sounder-worker 子进程（原生操作系统）
+ ├─ 本地沙箱：Docker Linux Worker（可选）
  ├─ 打开窗口：/?api=<base>&token=<token>
  └─ 前端复用 sounder-web/index.html，通过 query 拿地址
 ```
 
 ## 运行
 
-```bash
-# process 模式（需要本机 worker 二进制）
-go run . -mode=process -worker=/path/to/sounder-worker -model=minimax-cn/MiniMax-M3
+macOS 最低版本为 13.0。Wails 原生构建会自动加载编译配置。直接执行 `go run`、`go build` 或 `go test` 前，在当前终端的 sounder-desktop 目录执行一次：
 
-# container 模式（默认；需要本地有镜像）
+```bash
+. ./build/darwin/env.sh
+```
+
+```bash
+# 默认启动内置原生 Worker，无需 Docker 或单独安装 Worker
+go run . -model=minimax-cn/MiniMax-M3
+
+# 可选：构建本地沙箱镜像，在设备菜单中创建本地沙箱
 docker build -t ghcr.io/getsounder/sounder-worker:dev ../sounder-worker
-go run . -mode=container
 
 # 接入控制面：本机设备登记到服务端，Web/移动端也能看到并切换过来
-go run . -mode=container \
+go run . \
   -server http://localhost:8000 \
   -gateway ws://127.0.0.1:19090/v1/tunnel -gateway-token dev-token \
   -token <用户访问 token>
@@ -29,12 +35,14 @@ go run . -mode=container \
 ## 设备
 
 一个 Worker 运行环境就是一个设备。桌面端把设备列表存在
-`~/Library/Application Support/Sounder/devices.json`，每台设备对应一个独立容器和独立
-`/data`（会话历史互不干扰）：
+`~/Library/Application Support/Sounder/devices.json`，本地电脑使用原生子进程，本地沙箱使用容器，设备拥有独立的数据目录（会话历史互不干扰）：
 
-- 界面顶栏设备 chip 可以「新建设备」（再拉一个容器）、切换、改名、删除
+- 桌面端默认使用本机电脑 Worker；连控制面时优先选中该本机设备。设备菜单可创建云端沙箱；Docker 可用时还可创建本地沙箱
+- Worker 镜像内含 KasmVNC，容器设备菜单可点「远程桌面」打开同一 Worker 容器内的桌面；桌面默认显示在对话中央区域，也可切换到侧边栏或可拖动、可调整大小的浮窗，并随可用区域调整。本机桌面由只绑定 `127.0.0.1` 的反代保护
+- 对话信息侧栏包含「文件 / 终端 / 桌面 / 信息」标签；文件标签浏览并预览工作区文件，终端标签在工作区目录运行本机 shell 命令（单条最长 30 秒）
+- 「浏览器」标签在 Kasm Chromium 中打开网页；Chromium 使用 Worker 容器内的 HTTP CONNECT 代理，代理会拒绝指向本机和私有网段的目标地址
 - 切换设备 = 让对应容器启动并重载到它的 endpoint（URL 带 `device=<id>`）
-- 首台设备复用旧版的单容器数据目录，升级不会丢会话
+- 旧版误标成“本地电脑”的容器会归为本地沙箱，保留原设备 ID、容器和会话目录；另建原生本地电脑，不混用 Linux 历史与本机历史
 - 只传 `-server` 时，窗口直接连服务端，首屏是登录/注册；登录成功后界面会把本机设备
   自动登记到控制面（`publishLocalDevices`）。调试时可用 `-token` 预置登录态，省掉交互。
 - 传了 `-server` + `-token` 时，设备启动后会：
@@ -43,13 +51,15 @@ go run . -mode=container \
   2. 用 `worker-id=<设备 id>`、`worker-kind=desktop` 注册隧道
   3. 调 `POST /v1/devices` 登记，云端/移动端据此看到这台设备及其在线状态
 
+Web/手机设备菜单仅创建云端沙箱。桌面端默认本机电脑，可另外创建本地沙箱。Worker 镜像基于 Kasm 桌面镜像，Worker API 与 KasmVNC 同容器运行；云端桌面由控制面经同源短期票据反代访问，Worker 仅加入控制面私有 Docker 网络，不发布桌面端口。云端桌面目前需要 Docker Provisioner 和控制面与 Worker 共享的 Docker 网络。
+
 ## 结构
 
 ```
 main.go              启动 Worker → 拼 URL → 开窗
 shell/shell.go       StartWorker / StopWorker / WorkerEndpoint
   ├─ ContainerRunner docker run -d -p 127.0.0.1::8080
-  └─ ProcessRunner   exec worker，解析 READY 行
+  └─ ProcessRunner   exec 自身 --sounder-worker，解析 READY 行（-worker 仅供开发时覆盖）
 shell/devices.go     多设备：devices.json + 每设备容器/数据目录 + 控制面登记
 cmd/shellcheck/      不开 GUI 验证 Worker 生命周期
 frontend/            Vite + 复用 sounder-web/index.html
@@ -132,5 +142,5 @@ wails3 ios xcode:gen
 - container 模式已随 `docker compose` 验证（worker 容器能连 Gateway 并被调度）。
 - `PickDirectory` / Keychain 还没接（Wails v3 的 dialog / keyring API 需要单独确认）。
 - 自动更新未配置（Wails v3 有内置 updater，需要签名密钥）。
-- Wails 版本是 **v3.1.0**，仍是 v3 预发布线；升级时注意 API 变化。
+- Wails 版本是 **v3.2.0**；升级时注意 API 变化。
 - 真机验证依赖真实模型 key；`.env` 里是占位 key 时，prompt 会返回 `401`，但会话、事件流与 UI 流程仍然可用。

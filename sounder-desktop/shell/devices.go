@@ -4,12 +4,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,13 +27,17 @@ import (
 // Device 是本机的一个 Worker 运行环境（一个容器 / 一个进程）。
 // 每个设备有独立的数据目录，因此会话、历史互不干扰。
 type Device struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Kind      string    `json:"kind"` // desktop-container | desktop-process
-	Form      string    `json:"form"` // computer（提交镜像）| sandbox（挂载目录）
-	Container string    `json:"container,omitempty"`
-	DataDir   string    `json:"dataDir"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	WorkerType   string    `json:"workerType"`           // local-computer | local-sandbox
+	ConfigMode   string    `json:"configMode,omitempty"` // shared | device
+	ShareEnabled bool      `json:"shareEnabled,omitempty"`
+	Kind         string    `json:"kind"` // desktop-container | desktop-process
+	Platform     string    `json:"platform"`
+	Form         string    `json:"form"` // computer（提交镜像）| sandbox（挂载目录）
+	Container    string    `json:"container,omitempty"`
+	DataDir      string    `json:"dataDir"`
+	CreatedAt    time.Time `json:"createdAt"`
 
 	// 运行时字段（不落盘）
 	Status  string `json:"status"` // running | stopped
@@ -39,7 +48,9 @@ type Device struct {
 
 type deviceRuntime struct {
 	Device
-	runner Runner
+	runner              Runner
+	remoteDesktopURL    string
+	remoteDesktopServer *http.Server
 
 	// 控制面登录后下发的隧道参数（优先于启动参数）
 	tunnelGateway      string
@@ -69,15 +80,36 @@ func (s *Service) loadDevices() error {
 	if s.loaded {
 		return nil
 	}
-	s.loaded = true
 	s.devices = make(map[string]*deviceRuntime)
+	s.order = nil
+	migrated := false
 
 	raw, err := os.ReadFile(s.devicesPath())
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	if err == nil {
 		var f devicesFile
-		if err := json.Unmarshal(raw, &f); err == nil {
+		if err := json.Unmarshal(raw, &f); err != nil {
+			return fmt.Errorf("read devices: %w", err)
+		} else {
 			for _, d := range f.Devices {
 				dc := d
+				// Execution kind, never list position, determines the device type.
+				workerType, platform := "local-sandbox", "linux"
+				if dc.Kind == "desktop-process" {
+					workerType, platform = "local-computer", runtime.GOOS
+				}
+				if dc.WorkerType != workerType || dc.Platform != platform {
+					migrated = true
+					if dc.WorkerType == "local-computer" && workerType == "local-sandbox" {
+						dc.ShareEnabled = false
+						if dc.Name == "本机设备" || dc.Name == "本地电脑" {
+							dc.Name = "本地沙箱（原本机设备）"
+						}
+					}
+					dc.WorkerType, dc.Platform = workerType, platform
+				}
 				if dc.Status == "" {
 					dc.Status = "stopped"
 				}
@@ -91,21 +123,52 @@ func (s *Service) loadDevices() error {
 	}
 
 	// 旧版本只有一个 DataDir 作为 /data，这里把它当成默认设备，避免会话“消失”。
-	if len(s.devices) == 0 {
+	if _, err := os.Stat(filepath.Join(s.cfg.DataDir, "sessions")); len(s.devices) == 0 && err == nil {
 		id := newDeviceID()
 		def := Device{
-			ID:        id,
-			Name:      "本机设备",
-			Kind:      s.deviceKind(),
-			Form:      "sandbox",
-			Container: s.containerName(id),
-			DataDir:   s.cfg.DataDir,
-			CreatedAt: time.Now(),
-			Status:    "stopped",
+			ID:         id,
+			Name:       "本地沙箱（原本机设备）",
+			WorkerType: "local-sandbox",
+			Kind:       "desktop-container",
+			Platform:   "linux",
+			Form:       "sandbox",
+			Container:  s.containerName(id),
+			DataDir:    s.cfg.DataDir,
+			CreatedAt:  time.Now(),
+			Status:     "stopped",
 		}
 		s.devices[id] = &deviceRuntime{Device: def}
 		s.order = append(s.order, id)
-		_ = s.saveDevicesLocked()
+		migrated = true
+	}
+	hasComputer := false
+	for _, d := range s.devices {
+		hasComputer = hasComputer || d.WorkerType == "local-computer"
+	}
+	if !hasComputer {
+		id := newDeviceID()
+		dataDir := filepath.Join(s.cfg.DataDir, "devices", id)
+		if err := os.MkdirAll(dataDir, 0o755); err != nil {
+			return err
+		}
+		// Reuse provider configuration, while keeping Linux session history separate.
+		if models, err := os.ReadFile(filepath.Join(s.cfg.DataDir, "models.json")); err == nil {
+			if err := os.WriteFile(filepath.Join(dataDir, "models.json"), models, 0o600); err != nil {
+				return err
+			}
+		}
+		s.devices[id] = &deviceRuntime{Device: Device{
+			ID: id, Name: "本地电脑", WorkerType: "local-computer",
+			Kind: "desktop-process", Platform: runtime.GOOS, Form: "computer",
+			DataDir: dataDir, CreatedAt: time.Now(), Status: "stopped",
+		}}
+		s.order = append([]string{id}, s.order...)
+		migrated = true
+	}
+	if migrated {
+		if err := s.saveDevicesLocked(); err != nil {
+			return err
+		}
 	}
 
 	for _, id := range s.order {
@@ -119,6 +182,7 @@ func (s *Service) loadDevices() error {
 			}
 		}
 	}
+	s.loaded = true
 	return nil
 }
 
@@ -143,17 +207,17 @@ func (s *Service) saveDevicesLocked() error {
 	return os.WriteFile(s.devicesPath(), b, 0o644)
 }
 
-func (s *Service) deviceKind() string {
-	if s.cfg.Mode == "process" {
-		return "desktop-process"
+// CanCreateLocalSandbox reports whether the local Docker daemon is available.
+func (s *Service) CanCreateLocalSandbox() bool {
+	if _, err := exec.LookPath("docker"); err != nil {
+		return false
 	}
-	return "desktop-container"
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "docker", "info", "--format", "{{.ServerVersion}}").Run() == nil
 }
 
 func (s *Service) containerName(id string) string {
-	if s.cfg.Mode == "process" {
-		return ""
-	}
 	return "sounder-desktop-" + strings.TrimPrefix(id, "dev_")
 }
 
@@ -181,7 +245,12 @@ func (s *Service) ListDevices() ([]Device, error) {
 		dev.BaseURL = ""
 		out = append(out, dev)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	sort.SliceStable(out, func(i, j int) bool {
+		if (out[i].WorkerType == "local-computer") != (out[j].WorkerType == "local-computer") {
+			return out[i].WorkerType == "local-computer"
+		}
+		return out[i].CreatedAt.Before(out[j].CreatedAt)
+	})
 	return out, nil
 }
 
@@ -190,8 +259,36 @@ func (s *Service) AddDevice(name string) (Device, error) {
 	return s.AddDeviceWithForm(name, "sandbox")
 }
 
+// SetDeviceShareEnabled toggles registration of the local computer for Web/mobile access.
+func (s *Service) SetDeviceShareEnabled(id string, enabled bool) (Device, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadDevices(); err != nil {
+		return Device{}, err
+	}
+	d, ok := s.devices[id]
+	if !ok {
+		return Device{}, fmt.Errorf("device not found")
+	}
+	if d.WorkerType != "local-computer" {
+		return Device{}, fmt.Errorf("only the local computer can be shared")
+	}
+	previous := d.ShareEnabled
+	d.ShareEnabled = enabled
+	if err := s.saveDevicesLocked(); err != nil {
+		d.ShareEnabled = previous
+		return Device{}, err
+	}
+	return d.Device, nil
+}
+
 // AddDeviceWithForm 新建一台设备；form=computer 时关机走镜像提交。
 func (s *Service) AddDeviceWithForm(name, form string) (Device, error) {
+	return s.AddDeviceWithConfig(name, form, "shared")
+}
+
+// AddDeviceWithConfig 新建设备，并选择继承系统配置或使用独立配置。
+func (s *Service) AddDeviceWithConfig(name, form, configMode string) (Device, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.loadDevices(); err != nil {
@@ -206,15 +303,21 @@ func (s *Service) AddDeviceWithForm(name, form string) (Device, error) {
 	if form != "computer" {
 		form = "sandbox"
 	}
+	if configMode != "device" {
+		configMode = "shared"
+	}
 	dev := Device{
-		ID:        id,
-		Name:      name,
-		Kind:      s.deviceKind(),
-		Form:      form,
-		Container: s.containerName(id),
-		DataDir:   filepath.Join(s.cfg.DataDir, "devices", id),
-		CreatedAt: time.Now(),
-		Status:    "stopped",
+		ID:         id,
+		Name:       name,
+		WorkerType: "local-sandbox",
+		Kind:       "desktop-container",
+		Platform:   "linux",
+		Form:       form,
+		ConfigMode: configMode,
+		Container:  s.containerName(id),
+		DataDir:    filepath.Join(s.cfg.DataDir, "devices", id),
+		CreatedAt:  time.Now(),
+		Status:     "stopped",
 	}
 	d := &deviceRuntime{Device: dev}
 	s.devices[id] = d
@@ -266,7 +369,7 @@ func (s *Service) startDeviceLocked(d *deviceRuntime) (Device, error) {
 			return Device{}, fmt.Errorf("容器已启动但没有端口映射")
 		}
 		token := containerToken(d.Container)
-		ep := Endpoint{BaseURL: base, Token: token, Mode: s.cfg.Mode, DeviceID: d.ID}
+		ep := Endpoint{BaseURL: base, Token: token, Mode: "container", DeviceID: d.ID}
 		if err := waitHealthy(context.Background(), ep); err != nil {
 			return Device{}, err
 		}
@@ -334,6 +437,10 @@ func (s *Service) StopDevice(id string) error {
 	if !ok {
 		return fmt.Errorf("device not found")
 	}
+	if d.WorkerType == "local-computer" {
+		return fmt.Errorf("the local computer cannot be shut down from Sounder")
+	}
+	_ = stopRemoteDesktop(d)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	var err error
@@ -370,9 +477,13 @@ func (s *Service) RemoveDevice(id string) error {
 	if !ok {
 		return fmt.Errorf("device not found")
 	}
+	if d.WorkerType == "local-computer" {
+		return fmt.Errorf("the local computer cannot be removed")
+	}
 	if len(s.devices) <= 1 {
 		return fmt.Errorf("至少保留一个设备")
 	}
+	_ = stopRemoteDesktop(d)
 	if d.runner != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		_ = d.runner.Stop(ctx)
@@ -389,6 +500,142 @@ func (s *Service) RemoveDevice(id string) error {
 		s.ep = Endpoint{}
 	}
 	return s.saveDevicesLocked()
+}
+
+// RemoteDesktop 返回嵌入式桌面页面地址。
+type RemoteDesktop struct {
+	URL string `json:"url"`
+}
+
+// OpenRemoteDesktop 启动当前设备的 KasmVNC 桌面并返回本机反代地址。
+// 目前只支持本地 Docker 容器设备；云端设备需要媒体隧道后再接入。
+func (s *Service) OpenRemoteDesktop(id string) (RemoteDesktop, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadDevices(); err != nil {
+		return RemoteDesktop{}, err
+	}
+	d, ok := s.devices[id]
+	if !ok {
+		return RemoteDesktop{}, fmt.Errorf("device not found")
+	}
+	if d.Kind != "desktop-container" {
+		return RemoteDesktop{}, fmt.Errorf("远程桌面目前只支持容器设备")
+	}
+	if d.runner == nil {
+		return RemoteDesktop{}, fmt.Errorf("请先启动设备")
+	}
+	if d.remoteDesktopURL == "" {
+		portOut, err := exec.Command("docker", "port", d.Container, "6901/tcp").Output()
+		if err != nil {
+			return RemoteDesktop{}, fmt.Errorf("读取 Worker KasmVNC 端口失败: %w", err)
+		}
+		addr := strings.TrimSpace(strings.Split(string(portOut), "\n")[0])
+		idx := strings.LastIndex(addr, ":")
+		if idx < 0 {
+			return RemoteDesktop{}, fmt.Errorf("Worker KasmVNC 返回了无效端口: %q", addr)
+		}
+		upstream, err := url.Parse("https://127.0.0.1:" + addr[idx+1:])
+		if err != nil {
+			return RemoteDesktop{}, err
+		}
+		proxy := httputil.NewSingleHostReverseProxy(upstream)
+		// The upstream is the random port Docker bound to loopback for this container.
+		// KasmVNC creates a per-container self-signed certificate, so TLS is terminated
+		// locally here and the browser only connects to this loopback listener.
+		proxy.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+		credentials := base64.StdEncoding.EncodeToString([]byte("kasm_user:sounder-worker-desktop"))
+		director := proxy.Director
+		proxy.Director = func(r *http.Request) {
+			director(r)
+			r.Header.Set("Authorization", "Basic "+credentials)
+		}
+		proxy.ModifyResponse = func(resp *http.Response) error {
+			resp.Header.Del("X-Frame-Options")
+			return nil
+		}
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return RemoteDesktop{}, err
+		}
+		d.remoteDesktopServer = &http.Server{Handler: proxy}
+		go func() { _ = d.remoteDesktopServer.Serve(listener) }()
+		d.remoteDesktopURL = "http://" + listener.Addr().String()
+	}
+
+	return RemoteDesktop{URL: d.remoteDesktopURL}, nil
+}
+
+// NavigateRemoteBrowser opens a URL in Chromium inside the Kasm desktop and
+// routes its HTTP(S) traffic through the selected Worker container's proxy.
+func (s *Service) NavigateRemoteBrowser(id, rawURL string) error {
+	target, err := url.ParseRequestURI(strings.TrimSpace(rawURL))
+	if err != nil || target.Host == "" || (target.Scheme != "http" && target.Scheme != "https") || target.User != nil {
+		return fmt.Errorf("请输入有效的 http 或 https 地址")
+	}
+	s.mu.Lock()
+	d, ok := s.devices[id]
+	if !ok {
+		s.mu.Unlock()
+		return fmt.Errorf("device not found")
+	}
+	if d.Kind != "desktop-container" || d.runner == nil {
+		s.mu.Unlock()
+		return fmt.Errorf("浏览器代理目前需要运行中的本机容器设备")
+	}
+	workerContainer := d.Container
+	workerBase, workerToken := d.BaseURL, d.Token
+	s.mu.Unlock()
+
+	inspect, err := exec.Command("docker", "inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", workerContainer).Output()
+	if err != nil {
+		return fmt.Errorf("读取 Worker 网络地址失败: %w", err)
+	}
+	workerIP := strings.TrimSpace(string(inspect))
+	if workerIP == "" {
+		return fmt.Errorf("Worker 没有容器网络地址")
+	}
+	clientIP := workerIP
+	body, _ := json.Marshal(map[string]string{"ip": clientIP})
+	request, err := http.NewRequest(http.MethodPut, strings.TrimRight(workerBase, "/")+"/v1/browser-proxy/clients", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+workerToken)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return fmt.Errorf("向 Worker 登记浏览器代理客户端失败: %w", err)
+	}
+	responseBody, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
+	response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("Worker 拒绝浏览器代理客户端: %s", strings.TrimSpace(string(responseBody)))
+	}
+	proxyURL := "http://" + net.JoinHostPort(workerIP, "3128")
+	args := []string{
+		"exec", "-d", "-u", "kasm-user", "-e", "DISPLAY=:1", "-e", "HOME=/home/kasm-user", workerContainer,
+		"google-chrome", "--no-sandbox", "--disable-dev-shm-usage", "--proxy-server=" + proxyURL,
+		"--user-data-dir=/home/kasm-user/.config/sounder-browser", "--new-window", target.String(),
+	}
+	if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("启动 Worker 代理浏览器失败: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func stopRemoteDesktop(d *deviceRuntime) error {
+	if d.remoteDesktopServer != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = d.remoteDesktopServer.Shutdown(ctx)
+		cancel()
+		d.remoteDesktopServer = nil
+	}
+	if d.remoteDesktopURL == "" || d.Container == "" {
+		return nil
+	}
+	d.remoteDesktopURL = ""
+	return nil
 }
 
 // SetDeviceTunnel 用控制面下发的设备 token 重新拉起设备，
@@ -422,6 +669,7 @@ func (s *Service) SetDeviceTunnelWithKey(id, gateway, token, controlPlane, devic
 		return dev, nil
 	}
 	// 需要重连隧道：先停掉再按新参数启动。
+	active, endpoint := s.active, s.ep
 	if d.runner != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		_ = d.runner.Stop(ctx)
@@ -431,6 +679,10 @@ func (s *Service) SetDeviceTunnelWithKey(id, gateway, token, controlPlane, devic
 		d.Token = ""
 	}
 	dev, err := s.startDeviceLocked(d)
+	// 后台登记其它沙箱时，不应改变客户端当前选择的执行设备。
+	if active != d.ID {
+		s.active, s.ep = active, endpoint
+	}
 	s.mu.Unlock()
 	return dev, err
 }
@@ -487,7 +739,7 @@ func (s *Service) containerEndpoint(name string) (string, bool) {
 
 // workerExtraArgs 给 Worker 加上反向隧道与设备身份参数，让它对控制面可见。
 func (s *Service) workerExtraArgs(d *deviceRuntime) []string {
-	if s.cfg.Gateway == "" {
+	if s.cfg.Gateway == "" && d.tunnelGateway == "" {
 		return nil
 	}
 	gw := s.cfg.Gateway
@@ -527,11 +779,14 @@ func (s *Service) registerDevice(d Device) {
 		return
 	}
 	body, _ := json.Marshal(map[string]any{
-		"kind":     d.Kind,
-		"workerId": d.ID,
-		"name":     d.Name,
-		"platform": runtime.GOOS,
-		"version":  "0.1.0",
+		"kind":         d.Kind,
+		"workerId":     d.ID,
+		"name":         d.Name,
+		"platform":     d.Platform,
+		"workerType":   d.WorkerType,
+		"configMode":   d.ConfigMode,
+		"remoteAccess": d.ShareEnabled,
+		"version":      "0.1.0",
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

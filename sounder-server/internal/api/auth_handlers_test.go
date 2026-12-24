@@ -138,6 +138,9 @@ func TestSessionOwnership(t *testing.T) {
 	_, st, _, h := newTestAPI("")
 	tokenA, userA := registerUser(t, h, "a@example.com", "password-aaaa")
 	_, userB := registerUser(t, h, "b@example.com", "password-bbbb")
+	if _, err := st.EnsureDevice(store.Device{ID: "dev_a", UserID: userA.ID, WorkerID: "w1", Kind: "cloud"}); err != nil {
+		t.Fatal(err)
+	}
 
 	now := time.Now()
 	if err := st.Create(store.Session{ID: "ses_a", OwnerID: userA.ID, WorkerID: "w1", State: "idle", CreatedAt: now}); err != nil {

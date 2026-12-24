@@ -3,6 +3,9 @@ package session
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,50 +40,157 @@ type rawMessage struct {
 }
 
 // ReadHistory 读取 JSONL 的最后 limit 条可展示消息。
-// 文件可能很大，这里只保留尾部，避免一次性载入内存。
 func ReadHistory(path string, limit int) ([]HistoryMessage, error) {
 	if limit <= 0 {
 		limit = 200
+	}
+	var ring []HistoryMessage
+	err := scanHistory(path, func(hm HistoryMessage) {
+		ring = append(ring, hm)
+		if len(ring) > limit {
+			ring = ring[len(ring)-limit:]
+		}
+	})
+	return ring, err
+}
+
+// ReadHistoryTurns returns complete recent user turns, including assistant
+// messages and tool results belonging to each turn.
+func ReadHistoryTurns(path string, turns int) ([]HistoryMessage, error) {
+	if turns <= 0 {
+		turns = 20
 	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	var reverse []HistoryMessage
+	userTurns := 0
+	err = scanHistoryReverse(f, info.Size(), func(line []byte) bool {
+		hm, ok := parseHistoryLine(line)
+		if !ok {
+			return true
+		}
+		if hm.Role == "user" {
+			if userTurns == turns {
+				return false
+			}
+			userTurns++
+		}
+		reverse = append(reverse, hm)
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	for left, right := 0, len(reverse)-1; left < right; left, right = left+1, right-1 {
+		reverse[left], reverse[right] = reverse[right], reverse[left]
+	}
+	return reverse, nil
+}
 
-	var ring []HistoryMessage
+func scanHistory(path string, visit func(HistoryMessage)) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 32*1024*1024)
 
 	for sc.Scan() {
-		var e rawEntry
-		if json.Unmarshal(sc.Bytes(), &e) != nil || e.Type != "message" {
+		hm, ok := parseHistoryLine(sc.Bytes())
+		if !ok {
 			continue
 		}
-		var m rawMessage
-		if json.Unmarshal(e.Message, &m) != nil {
-			continue
-		}
-		hm := HistoryMessage{Role: m.Role, Tool: m.ToolName, IsError: m.IsError}
-		switch m.Role {
-		case "assistant":
-			hm.Text = joinText(m.Content)
-		case "user":
-			hm.Text = joinText(m.Content)
-		case "toolResult":
-			hm.Text = joinText(m.Content)
-		default:
-			continue
-		}
-		if hm.Text == "" && hm.Tool == "" {
-			continue
-		}
-		ring = append(ring, hm)
-		if len(ring) > limit {
-			ring = ring[len(ring)-limit:]
-		}
+		visit(hm)
 	}
-	return ring, sc.Err()
+	return sc.Err()
+}
+
+func parseHistoryLine(line []byte) (HistoryMessage, bool) {
+	var entry rawEntry
+	if json.Unmarshal(line, &entry) != nil || entry.Type != "message" {
+		return HistoryMessage{}, false
+	}
+	var message rawMessage
+	if json.Unmarshal(entry.Message, &message) != nil {
+		return HistoryMessage{}, false
+	}
+	history := HistoryMessage{Role: message.Role, Tool: message.ToolName, IsError: message.IsError}
+	switch message.Role {
+	case "assistant", "user", "toolResult":
+		history.Text = joinText(message.Content)
+	default:
+		return HistoryMessage{}, false
+	}
+	return history, history.Text != "" || history.Tool != ""
+}
+
+// scanHistoryReverse reads complete JSONL records from the end of a file and
+// stops when visit returns false. This keeps recent-turn history requests from
+// scanning the entire session archive.
+func scanHistoryReverse(file *os.File, size int64, visit func([]byte) bool) error {
+	if size == 0 {
+		return nil
+	}
+	const chunkSize = 64 * 1024
+	const maxLineSize = 32 * 1024 * 1024
+	buffer := make([]byte, chunkSize)
+	line := make([]byte, 0, 1024)
+	skipTrailingFragment := false
+	var lastByte [1]byte
+	if _, err := file.ReadAt(lastByte[:], size-1); err != nil {
+		return err
+	}
+	skipTrailingFragment = lastByte[0] != '\n'
+
+	process := func() bool {
+		for left, right := 0, len(line)-1; left < right; left, right = left+1, right-1 {
+			line[left], line[right] = line[right], line[left]
+		}
+		keepGoing := visit(line)
+		line = line[:0]
+		return keepGoing
+	}
+
+	for end := size; end > 0; {
+		start := end - chunkSize
+		if start < 0 {
+			start = 0
+		}
+		n, err := file.ReadAt(buffer[:end-start], start)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		for i := n - 1; i >= 0; i-- {
+			if buffer[i] == '\n' {
+				if skipTrailingFragment {
+					skipTrailingFragment = false
+					line = line[:0]
+					continue
+				}
+				if len(line) > 0 && !process() {
+					return nil
+				}
+				continue
+			}
+			line = append(line, buffer[i])
+			if len(line) > maxLineSize {
+				return fmt.Errorf("session history line exceeds %d bytes", maxLineSize)
+			}
+		}
+		end = start
+	}
+	if !skipTrailingFragment && len(line) > 0 {
+		process()
+	}
+	return nil
 }
 
 func joinText(blocks []struct {

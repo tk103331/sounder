@@ -108,6 +108,22 @@ spec:
             matchLabels: { app: sounder-worker }
       ports:
         - { protocol: TCP, port: 9090 }
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: { app: sounder-postgres }
+      ports:
+        - { protocol: TCP, port: 5432 }
+    - to:
+        - podSelector:
+            matchLabels: { app: sounder-redis }
+      ports:
+        - { protocol: TCP, port: 6379 }
+    - to:
+        - podSelector:
+            matchLabels: { app: sounder-minio }
+      ports:
+        - { protocol: TCP, port: 9000 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -134,18 +150,55 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: data-stores
+  name: postgres
   namespace: sounder
 spec:
   podSelector:
-    matchExpressions:
-      - key: app
-        operator: In
-        values: [sounder-postgres, sounder-redis, sounder-minio]
+    matchLabels: { app: sounder-postgres }
   policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
             matchLabels: { app: sounder-server }
         - podSelector:
+            matchLabels: { app: sounder-gateway }
+      ports:
+        - { protocol: TCP, port: 5432 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis
+  namespace: sounder
+spec:
+  podSelector:
+    matchLabels: { app: sounder-redis }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: sounder-server }
+        - podSelector:
+            matchLabels: { app: sounder-gateway }
+      ports:
+        - { protocol: TCP, port: 6379 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: minio
+  namespace: sounder
+spec:
+  podSelector:
+    matchLabels: { app: sounder-minio }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: sounder-gateway }
+        - podSelector:
+            matchLabels: { app: sounder-server }
+        - podSelector:
             matchLabels: { app: sounder-minio-init }
+      ports:
+        - { protocol: TCP, port: 9000 }

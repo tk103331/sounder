@@ -3,6 +3,8 @@
 package store
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"sync"
@@ -10,6 +12,38 @@ import (
 )
 
 var ErrNotFound = errors.New("not found")
+
+type SessionTurn struct {
+	WorkerID             string    `json:"workerId"`
+	SessionID            string    `json:"sessionId"`
+	TurnID               string    `json:"turnId"`
+	TurnNo               int64     `json:"turnNo"`
+	Status               string    `json:"status"`
+	StartedAt            time.Time `json:"startedAt"`
+	CompletedAt          time.Time `json:"completedAt"`
+	UserInput            string    `json:"userInput"`
+	FinalOutput          string    `json:"finalOutput"`
+	Model                string    `json:"model,omitempty"`
+	InputTokens          *int64    `json:"inputTokens,omitempty"`
+	OutputTokens         *int64    `json:"outputTokens,omitempty"`
+	TotalTokens          *int64    `json:"totalTokens,omitempty"`
+	CacheReadTokens      *int64    `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens     *int64    `json:"cacheWriteTokens,omitempty"`
+	TokenUsageStatus     string    `json:"tokenUsageStatus"`
+	MessageCount         int       `json:"messageCount"`
+	ToolCallCount        int       `json:"toolCallCount"`
+	ModelCallCount       int       `json:"modelCallCount"`
+	ArchiveKey           string    `json:"archiveKey"`
+	ArchiveSize          int64     `json:"archiveSize"`
+	ArchiveChecksum      string    `json:"archiveChecksum"`
+	ArchiveFormatVersion int       `json:"archiveFormatVersion"`
+	ArchivedAt           time.Time `json:"archivedAt"`
+}
+
+type SessionTurnReader interface {
+	ListRecentSessionTurns(ctx context.Context, sessionID string, limit int) ([]SessionTurn, error)
+	ListRecentSessionTurnsByMessageCount(ctx context.Context, sessionID string, messageLimit int) ([]SessionTurn, error)
+}
 
 type Session struct {
 	ID        string    `json:"id"`
@@ -29,6 +63,7 @@ type Store interface {
 	List() []Session
 	ListByOwner(ownerID string) []Session
 	UpdateState(id, state string) error
+	UpdateModel(id, model string) error
 	ListByState(state string) []Session
 	Delete(id string) error
 	DeleteByOwner(ownerID string) error
@@ -42,6 +77,19 @@ type Store interface {
 	RenameDevice(id, userID, name string) error
 	GetDevice(id, userID string) (Device, error)
 	DeleteDevice(id, userID string) error
+	ShareDevice(id, ownerID, recipientID string) error
+	UnshareDevice(id, ownerID, recipientID string) error
+	ListDeviceShares(id, ownerID string) ([]DeviceShare, error)
+	SetDeviceRemoteAccess(id, userID string, enabled bool) error
+	SetDeviceAccessPolicy(id, userID string, inherit bool, policy DeviceAccessPolicy) error
+	GetAccountDeviceAccess(userID string) (AccountDeviceAccess, error)
+	SetAccountDeviceAccess(userID string, access AccountDeviceAccess) error
+	SetDeviceConfigMode(id, userID, mode string) error
+	SetDeviceConfigInheritance(id, userID string, models, mcp, skills bool) error
+	SetDeviceDefaultModel(id, userID, model string) error
+	SetDeviceApprovalMode(id, userID, mode string) error
+	GetAccountAgentConfig(userID string) (AccountAgentConfig, error)
+	SetAccountAgentConfig(userID string, config AccountAgentConfig) error
 
 	// 配额：云端设备数量与单设备规格。桌面本地设备不受 max_devices 限制。
 	GetQuota(userID string) (Quota, error)
@@ -71,23 +119,83 @@ func DefaultQuota(userID string) Quota {
 // Device 是用户与 Worker 运行环境的绑定关系。
 // 在线状态不在库里，读取时用网关的 worker 列表实时合并。
 type Device struct {
-	ID         string    `json:"id"`
-	UserID     string    `json:"userId"`
-	WorkerID   string    `json:"workerId"`
-	Name       string    `json:"name"`
-	Kind       string    `json:"kind"` // desktop-container | desktop-process | cloud
-	Form       string    `json:"form"` // computer（提交镜像持久化）| sandbox（挂载目录持久化）
-	Platform   string    `json:"platform"`
-	Version    string    `json:"version"`
-	LastSeenAt time.Time `json:"lastSeenAt"`
-	CreatedAt  time.Time `json:"createdAt"`
+	ID            string             `json:"id"`
+	UserID        string             `json:"userId"`
+	WorkerID      string             `json:"workerId"`
+	Name          string             `json:"name"`
+	Kind          string             `json:"kind"`       // desktop-container | desktop-process | cloud
+	WorkerType    string             `json:"workerType"` // cloud-sandbox | personal-computer | local-sandbox
+	RemoteAccess  bool               `json:"remoteAccess,omitempty"`
+	InheritAccess bool               `json:"inheritAccess"`
+	AccessPolicy  DeviceAccessPolicy `json:"accessPolicy"`
+	ConfigMode    string             `json:"configMode"` // shared | device
+	InheritModels bool               `json:"inheritModels"`
+	InheritMCP    bool               `json:"inheritMcp"`
+	InheritSkills bool               `json:"inheritSkills"`
+	DefaultModel  string             `json:"defaultModel,omitempty"`
+	ApprovalMode  string             `json:"approvalMode,omitempty"`
+	Form          string             `json:"form"` // computer（提交镜像持久化）| sandbox（挂载目录持久化）
+	Platform      string             `json:"platform"`
+	Version       string             `json:"version"`
+	LastSeenAt    time.Time          `json:"lastSeenAt"`
+	CreatedAt     time.Time          `json:"createdAt"`
+	IsShared      bool               `json:"isShared,omitempty"`
+}
+
+// DeviceAccessPolicy controls which client types may open a device.
+type DeviceAccessPolicy struct {
+	Desktop bool `json:"desktop"`
+	Web     bool `json:"web"`
+	Mobile  bool `json:"mobile"`
+}
+
+// AccountDeviceAccess supplies defaults by device category. Empty/default account
+// settings allow all clients for sandboxes and only desktop for personal computers.
+type AccountDeviceAccess struct {
+	Sandbox          DeviceAccessPolicy `json:"sandbox"`
+	PersonalComputer DeviceAccessPolicy `json:"personalComputer"`
+}
+
+func DefaultAccountDeviceAccess() AccountDeviceAccess {
+	return AccountDeviceAccess{
+		Sandbox:          DeviceAccessPolicy{Desktop: true, Web: true, Mobile: true},
+		PersonalComputer: DeviceAccessPolicy{Desktop: true},
+	}
+}
+
+type AccountAgentConfig struct {
+	Model        string          `json:"model"`
+	ApprovalMode string          `json:"approvalMode"`
+	Models       json.RawMessage `json:"models"`
+	MCP          json.RawMessage `json:"mcp"`
+	Skills       json.RawMessage `json:"skills"`
+}
+
+func emptyAccountAgentConfig() AccountAgentConfig {
+	return AccountAgentConfig{
+		ApprovalMode: "standard",
+		Models:       json.RawMessage(`{"providers":{}}`),
+		MCP:          json.RawMessage(`{"mcpServers":{}}`),
+		Skills:       json.RawMessage(`[]`),
+	}
+}
+
+type DeviceShare struct {
+	DeviceID    string    `json:"deviceId"`
+	UserID      string    `json:"userId"`
+	Email       string    `json:"email,omitempty"`
+	DisplayName string    `json:"displayName,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
 }
 
 type Memory struct {
-	mu      sync.RWMutex
-	data    map[string]Session
-	devices map[string]Device
-	quotas  map[string]Quota
+	mu           sync.RWMutex
+	data         map[string]Session
+	devices      map[string]Device
+	shares       map[string]map[string]DeviceShare
+	quotas       map[string]Quota
+	agentConfigs map[string]AccountAgentConfig
+	deviceAccess map[string]AccountDeviceAccess
 }
 
 // Kind 供 /v1/meta 展示当前存储实现。
@@ -95,9 +203,12 @@ func (m *Memory) Kind() string { return "memory" }
 
 func NewMemory() *Memory {
 	return &Memory{
-		data:    make(map[string]Session),
-		devices: make(map[string]Device),
-		quotas:  make(map[string]Quota),
+		data:         make(map[string]Session),
+		devices:      make(map[string]Device),
+		shares:       make(map[string]map[string]DeviceShare),
+		quotas:       make(map[string]Quota),
+		agentConfigs: make(map[string]AccountAgentConfig),
+		deviceAccess: make(map[string]AccountDeviceAccess),
 	}
 }
 
@@ -169,6 +280,19 @@ func (m *Memory) UpdateState(id, state string) error {
 		return ErrNotFound
 	}
 	s.State = state
+	s.UpdatedAt = time.Now()
+	m.data[id] = s
+	return nil
+}
+
+func (m *Memory) UpdateModel(id, model string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.data[id]
+	if !ok {
+		return ErrNotFound
+	}
+	s.Model = model
 	s.UpdatedAt = time.Now()
 	m.data[id] = s
 	return nil

@@ -53,7 +53,7 @@ func (s *Server) authenticate(r *http.Request) (authContext, bool) {
 	return authContext{}, false
 }
 
-func publicAuthPath(path string) bool {
+func publicAuthPath(path, method string) bool {
 	switch path {
 	case "/healthz", "/readyz", "/metrics", "/v1/meta",
 		"/v1/auth/providers", "/v1/auth/register", "/v1/auth/login",
@@ -66,7 +66,9 @@ func publicAuthPath(path string) bool {
 	if strings.HasPrefix(path, "/v1/auth/oauth/") && !strings.Contains(path, "/link/") {
 		return true
 	}
-	return false
+	// Static pages, assets and downloads remain public so visitors can reach
+	// the login UI. All application API routes live below /v1/ and stay gated.
+	return (method == http.MethodGet || method == http.MethodHead) && !strings.HasPrefix(path, "/v1/")
 }
 
 func clientIP(r *http.Request) string {

@@ -28,6 +28,19 @@ export function AddDevice(name) {
 }
 
 /**
+ * AddDeviceWithConfig 新建设备，并选择继承系统配置或使用独立配置。
+ * @param {string} name
+ * @param {string} form
+ * @param {string} configMode
+ * @returns {$CancellablePromise<$models.Device>}
+ */
+export function AddDeviceWithConfig(name, form, configMode) {
+    return $Call.ByID(173872721, name, form, configMode).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
  * AddDeviceWithForm 新建一台设备；form=computer 时关机走镜像提交。
  * @param {string} name
  * @param {string} form
@@ -37,6 +50,14 @@ export function AddDeviceWithForm(name, form) {
     return $Call.ByID(2017285505, name, form).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType0($result);
     }));
+}
+
+/**
+ * CanCreateLocalSandbox reports whether the local Docker daemon is available.
+ * @returns {$CancellablePromise<boolean>}
+ */
+export function CanCreateLocalSandbox() {
+    return $Call.ByID(1727658190);
 }
 
 /**
@@ -50,6 +71,27 @@ export function ListDevices() {
 }
 
 /**
+ * @param {string} relative
+ * @returns {$CancellablePromise<$models.WorkspaceEntry[]>}
+ */
+export function ListWorkspaceFiles(relative) {
+    return $Call.ByID(3889066594, relative).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType3($result);
+    }));
+}
+
+/**
+ * NavigateRemoteBrowser opens a URL in Chromium inside the Kasm desktop and
+ * routes its HTTP(S) traffic through the selected Worker container's proxy.
+ * @param {string} id
+ * @param {string} rawURL
+ * @returns {$CancellablePromise<void>}
+ */
+export function NavigateRemoteBrowser(id, rawURL) {
+    return $Call.ByID(784294609, id, rawURL);
+}
+
+/**
  * OpenPath 在系统文件管理器里定位一个文件（界面里的文件路径可点击）。
  * 只接受已存在的路径，避免把任意字符串交给 shell。
  * @param {string} path
@@ -57,6 +99,26 @@ export function ListDevices() {
  */
 export function OpenPath(path) {
     return $Call.ByID(2878784869, path);
+}
+
+/**
+ * OpenRemoteDesktop 启动当前设备的 KasmVNC 桌面并返回本机反代地址。
+ * 目前只支持本地 Docker 容器设备；云端设备需要媒体隧道后再接入。
+ * @param {string} id
+ * @returns {$CancellablePromise<$models.RemoteDesktop>}
+ */
+export function OpenRemoteDesktop(id) {
+    return $Call.ByID(1486478556, id).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType4($result);
+    }));
+}
+
+/**
+ * @param {string} relative
+ * @returns {$CancellablePromise<string>}
+ */
+export function ReadWorkspaceFile(relative) {
+    return $Call.ByID(1434874329, relative);
 }
 
 /**
@@ -76,6 +138,29 @@ export function RemoveDevice(id) {
  */
 export function RenameDevice(id, name) {
     return $Call.ByID(649203106, id, name);
+}
+
+/**
+ * @param {string} command
+ * @param {string} relative
+ * @returns {$CancellablePromise<$models.TerminalResult>}
+ */
+export function RunWorkspaceCommand(command, relative) {
+    return $Call.ByID(3988770549, command, relative).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType5($result);
+    }));
+}
+
+/**
+ * SetDeviceShareEnabled toggles registration of the local computer for Web/mobile access.
+ * @param {string} id
+ * @param {boolean} enabled
+ * @returns {$CancellablePromise<$models.Device>}
+ */
+export function SetDeviceShareEnabled(id, enabled) {
+    return $Call.ByID(1044796392, id, enabled).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
 }
 
 /**
@@ -121,13 +206,13 @@ export function StartDevice(id) {
 
 /**
  * StartWorker 启动（必要时创建）默认设备，返回它的访问地址。
- * 兼容旧调用方：不指定设备时总是用列表里的第一台。
+ * 不指定设备时始终启动客户端所在操作系统的本地电脑。
  * @param {string} workspace
  * @returns {$CancellablePromise<$models.Endpoint>}
  */
 export function StartWorker(workspace) {
     return $Call.ByID(177529408, workspace).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType2($result);
+        return $$createType6($result);
     }));
 }
 
@@ -153,11 +238,15 @@ export function StopWorker() {
  */
 export function WorkerEndpoint() {
     return $Call.ByID(2331902561).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType2($result);
+        return $$createType6($result);
     }));
 }
 
 // Private type creation functions
 const $$createType0 = $models.Device.createFrom;
 const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = $models.Endpoint.createFrom;
+const $$createType2 = $models.WorkspaceEntry.createFrom;
+const $$createType3 = $Create.Array($$createType2);
+const $$createType4 = $models.RemoteDesktop.createFrom;
+const $$createType5 = $models.TerminalResult.createFrom;
+const $$createType6 = $models.Endpoint.createFrom;

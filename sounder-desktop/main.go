@@ -22,15 +22,28 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+// demoServerDefault is set only for the downloadable demo build via -ldflags.
+var demoServerDefault string
+
+//go:embed build/appicon.png
+var appIcon []byte
+
 func main() {
-	mode := flag.String("mode", "container", "container | process")
+	// The same executable hosts the native worker without creating a GUI.
+	if len(os.Args) > 1 && os.Args[1] == "--sounder-worker" {
+		os.Args = append(os.Args[:1], os.Args[2:]...)
+		runEmbeddedWorker()
+		return
+	}
+	mode := flag.String("mode", "process", "兼容旧参数；本地电脑始终使用内置原生 Worker")
 	image := flag.String("image", "ghcr.io/getsounder/sounder-worker:dev", "worker 镜像（与云端同 digest）")
-	workerBin := flag.String("worker", "", "process 模式下的 sounder-worker 路径")
+	workerBin := flag.String("worker", "", "开发调试：覆盖内置原生 Worker 的可执行文件路径")
 	model := flag.String("model", "minimax-cn/MiniMax-M3", "默认模型")
 	workspace := flag.String("workspace", "", "工作区目录（默认 home）")
+	dataDir := flag.String("data", "", "桌面设备数据目录（默认系统用户配置目录下的 Sounder）")
 	apiBase := flag.String("api", "", "移动端：云端 sounder-server 地址，如 https://sounder.example.com")
 	apiToken := flag.String("token", "", "访问 token：移动端直连控制面，或桌面端登记设备用")
-	server := flag.String("server", os.Getenv("SOUNDER_SERVER"), "控制面地址；设置后窗口直接连服务端并登记本机设备")
+	server := flag.String("server", envOr("SOUNDER_SERVER", demoServerDefault), "控制面地址；设置后窗口直接连服务端并登记本机设备")
 	gateway := flag.String("gateway", os.Getenv("SOUNDER_GATEWAY"), "网关隧道地址；留空则从控制面的 /v1/meta 读取")
 	gatewayToken := flag.String("gateway-token", os.Getenv("SOUNDER_GATEWAY_TOKEN"), "网关 Bearer token")
 	flag.Parse()
@@ -50,6 +63,7 @@ func main() {
 		Mode:         *mode,
 		Image:        *image,
 		Binary:       *workerBin,
+		DataDir:      *dataDir,
 		Model:        *model,
 		Server:       *server,
 		AccessToken:  *apiToken,
@@ -88,6 +102,7 @@ func main() {
 	app := application.New(application.Options{
 		Name:        "Sounder",
 		Description: "Sounder desktop agent",
+		Icon:        appIcon,
 		Services: []application.Service{
 			application.NewService(svc),
 			application.NewService(authSvc),
@@ -110,6 +125,7 @@ func main() {
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "Sounder",
 		URL:              target,
+		Frameless:        true,
 		Width:            1080,
 		Height:           720,
 		MinWidth:         820,
@@ -122,6 +138,13 @@ func main() {
 	if runErr != nil {
 		log.Fatal(runErr)
 	}
+}
+
+func envOr(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
 }
 
 // fetchGatewayURL 从控制面的 /v1/meta 取网关隧道地址，省得客户端再配一遍。

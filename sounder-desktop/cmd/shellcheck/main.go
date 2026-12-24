@@ -10,14 +10,20 @@ import (
 	"os"
 
 	"github.com/getsounder/sounder-desktop/shell"
+	"github.com/getsounder/sounder-worker/workercli"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--sounder-worker" {
+		os.Args = append(os.Args[:1], os.Args[2:]...)
+		workercli.Run()
+		return
+	}
 	mode := "process"
 	if len(os.Args) > 1 {
 		mode = os.Args[1]
 	}
-	binary := "/tmp/sounder-bin/worker"
+	binary := ""
 	if len(os.Args) > 2 && mode != "devices" {
 		binary = os.Args[2]
 	}

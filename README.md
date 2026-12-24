@@ -16,7 +16,7 @@ Web / Desktop / Android
    sounder-server          session orchestration, auth, event proxy
         │  RPC
         ▼
-  sounder-gateway          reverse tunnel + worker registry + SSE fan-out
+  sounder-gateway          reverse tunnel + Redis coordination/RPC relay + SSE fan-out
         │  WebSocket
         ▼
   sounder-worker           Go + PiG SDK, one Runtime per session
@@ -24,8 +24,8 @@ Web / Desktop / Android
 
 ## Why this shape
 
-- **Workers are disposable.** A session survives `kill -9` because PiG writes an append-only
-  JSONL log; `Manager.Restore` reopens it on boot.
+- **Workers are replaceable.** PiG writes an append-only JSONL log; Workers archive session logs,
+  per turn message objects and task plans through the authenticated Gateway, then restore missing files on boot. The Server reads archived history from Postgres and MinIO after checking session access; Workers do not connect to MinIO.
 - **Desktop workers live behind NAT.** They dial out to the gateway, so no inbound port is needed.
 - **The UI is a thin client.** Web, Desktop and Android share one HTML file; the only difference
   is where the API base URL comes from.
@@ -35,7 +35,7 @@ Web / Desktop / Android
 | Path | Binary | Role |
 |---|---|---|
 | `sounder-worker/` | `sounder-worker` | Runs PiG sessions, tools, policy and approvals |
-| `sounder-gateway/` | `sounder-gateway` | Worker tunnel, registry, SSE fan-out |
+| `sounder-gateway/` | `sounder-gateway` | Worker tunnel, Redis routing and RPC relay, SSE fan-out |
 | `sounder-server/` | `sounder-server` | Session lifecycle, PG persistence, event proxy |
 | `sounder-web/` | nginx | Static web client |
 | `sounder-desktop/` | `sounder-desktop`, `sounder.apk` | Wails v3 shell for desktop and Android |
@@ -66,6 +66,26 @@ open http://localhost:3000
 the control plane uses the first to call the gateway, and the gateway uses both to
 authenticate cloud workers and device-key tokens. They have nothing to do with
 user login — the web UI signs in with a regular account.
+
+### Single-machine demo
+
+The demo profile serves the Web UI and API from one Sounder container. That
+container runs Server and a single-node Gateway; an optional demo Worker connects
+to it. SQLite stores the demo session/device index in the `demodata` volume.
+Worker history is read live, so the Worker must be online. Redis, PostgreSQL,
+MinIO, and the separate Web container are not started.
+Public registration is disabled. The server creates one local demo account on
+first start; set `DEMO_ACCOUNT_EMAIL` and `DEMO_ACCOUNT_PASSWORD` in `.env`.
+
+```bash
+docker compose --profile demo up --build sounder-demo sounder-demo-worker
+open http://localhost:8000
+```
+
+Set `DEMO_WORKER_MODEL` and the matching model API key in `.env` before starting
+the Worker. If port 8000 or 9090 is already in use, set `DEMO_SERVER_PORT` or
+`DEMO_GATEWAY_PORT`. Demo state persists in `demodata`; remove that volume only
+when you want to reset the demo.
 
 ## Local model with Ollama
 

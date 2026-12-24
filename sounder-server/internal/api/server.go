@@ -12,8 +12,11 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
+	"github.com/getsounder/sounder-server/internal/archive"
 	"github.com/getsounder/sounder-server/internal/auth"
 	"github.com/getsounder/sounder-server/internal/buildinfo"
 	"github.com/getsounder/sounder-server/internal/gateway"
@@ -26,12 +29,21 @@ type Server struct {
 	authStore               store.AuthStore
 	auth                    *auth.Service
 	gw                      *gateway.Client
+	turnArchive             *archive.Reader
+	webRoot                 string
 	token                   string
 	publicGateway           string // 客户端连网关用的 ws(s) 地址，通过 /v1/meta 下发
 	workerSecret            string // 给设备签发 worker token 的 HMAC 密钥（与网关一致）
 	prov                    provision.Provisioner
 	provisionerControlPlane string // Worker 换短期令牌用的控制面地址
+	desktopMu               sync.Mutex
+	desktops                map[string]desktopSession
+	desktopTickets          map[string]desktopTicket
 }
+
+func (s *Server) SetTurnArchive(reader *archive.Reader) { s.turnArchive = reader }
+
+func (s *Server) SetWebRoot(root string) { s.webRoot = root }
 
 func New(st store.Store, authStore store.AuthStore, authSvc *auth.Service, gw *gateway.Client, publicGateway, workerSecret string, prov provision.Provisioner, provisionerControlPlane string) *Server {
 	if prov == nil {
@@ -41,6 +53,7 @@ func New(st store.Store, authStore store.AuthStore, authSvc *auth.Service, gw *g
 		store: st, authStore: authStore, auth: authSvc, gw: gw,
 		publicGateway: publicGateway, workerSecret: workerSecret,
 		prov: prov, provisionerControlPlane: provisionerControlPlane,
+		desktops: make(map[string]desktopSession), desktopTickets: make(map[string]desktopTicket),
 	}
 }
 
@@ -58,6 +71,39 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/worker-tokens/refresh", s.handleRefreshWorkerToken)
 	mux.HandleFunc("POST /v1/devices/{id}/start", s.handleStartDevice)
 	mux.HandleFunc("POST /v1/devices/{id}/stop", s.handleStopDevice)
+	mux.HandleFunc("PUT /v1/devices/{id}/remote-access", s.handleDeviceRemoteAccess)
+	mux.HandleFunc("PUT /v1/devices/{id}/access-policy", s.handleDeviceAccessPolicy)
+	mux.HandleFunc("PUT /v1/devices/{id}/config-mode", s.handleDeviceConfigMode)
+	mux.HandleFunc("PUT /v1/devices/{id}/agent-config-inheritance", s.handleDeviceConfigInheritance)
+	mux.HandleFunc("PUT /v1/devices/{id}/default-model", s.handleDeviceDefaultModel)
+	mux.HandleFunc("PUT /v1/devices/{id}/approval-mode", s.handleDeviceApprovalMode)
+	mux.HandleFunc("GET /v1/settings/agent-config", s.handleAccountAgentConfig)
+	mux.HandleFunc("PUT /v1/settings/agent-config", s.handleAccountAgentConfig)
+	mux.HandleFunc("GET /v1/settings/device-access", s.handleAccountDeviceAccess)
+	mux.HandleFunc("PUT /v1/settings/device-access", s.handleAccountDeviceAccess)
+	mux.HandleFunc("GET /v1/devices/{id}/shares", s.handleDeviceShares)
+	mux.HandleFunc("POST /v1/devices/{id}/shares", s.handleDeviceShares)
+	mux.HandleFunc("DELETE /v1/devices/{id}/shares/{userId}", s.handleDeviceShareDelete)
+	mux.HandleFunc("POST /v1/devices/{id}/desktop", s.handleOpenDeviceDesktop)
+	mux.HandleFunc("DELETE /v1/devices/{id}/desktop", s.handleCloseDeviceDesktop)
+	mux.HandleFunc("/v1/devices/{id}/desktop/proxy/{path...}", s.handleDeviceDesktopProxy)
+	mux.HandleFunc("GET /v1/devices/{id}/models/config", s.handleDeviceAgentConfig)
+	mux.HandleFunc("PUT /v1/devices/{id}/models/config", s.handleDeviceAgentConfig)
+	mux.HandleFunc("POST /v1/devices/{id}/models/{operation}", s.handleDeviceModelProbe)
+	mux.HandleFunc("POST /v1/settings/models/{operation}", s.handleAccountModelProbe)
+	mux.HandleFunc("GET /v1/devices/{id}/agents/mcp", s.handleDeviceAgentConfig)
+	mux.HandleFunc("PUT /v1/devices/{id}/agents/mcp", s.handleDeviceAgentConfig)
+	mux.HandleFunc("POST /v1/devices/{id}/agents/skills", s.handleDeviceAgentConfig)
+	mux.HandleFunc("GET /v1/devices/{id}/agents/skills", s.handleDeviceAgentConfig)
+	mux.HandleFunc("DELETE /v1/devices/{id}/agents/skills/{name}", s.handleDeviceAgentConfig)
+	mux.HandleFunc("GET /v1/devices/{id}/workspace/files", s.handleDeviceWorkspace)
+	mux.HandleFunc("GET /v1/devices/{id}/workspace/file", s.handleDeviceWorkspace)
+	mux.HandleFunc("POST /v1/devices/{id}/workspace/terminal", s.handleDeviceWorkspace)
+	mux.HandleFunc("POST /v1/devices/{id}/workspace/terminal/sessions", s.handleDeviceWorkspace)
+	mux.HandleFunc("GET /v1/devices/{id}/workspace/terminal/sessions/{terminalID}/output", s.handleDeviceWorkspace)
+	mux.HandleFunc("POST /v1/devices/{id}/workspace/terminal/sessions/{terminalID}/input", s.handleDeviceWorkspace)
+	mux.HandleFunc("POST /v1/devices/{id}/workspace/terminal/sessions/{terminalID}/resize", s.handleDeviceWorkspace)
+	mux.HandleFunc("DELETE /v1/devices/{id}/workspace/terminal/sessions/{terminalID}", s.handleDeviceWorkspace)
 	mux.HandleFunc("GET /v1/admin/stats", s.handleAdminStats)
 	mux.HandleFunc("GET /v1/admin/users", s.handleAdminUsers)
 	mux.HandleFunc("GET /v1/admin/devices", s.handleAdminDevices)
@@ -68,6 +114,9 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /v1/quota", s.handleGetQuota)
 	mux.HandleFunc("PUT /v1/quota", s.handleSetQuota)
+	if s.webRoot != "" {
+		mux.Handle("/", s.staticWebHandler())
+	}
 
 	mux.HandleFunc("GET /v1/auth/providers", s.handleAuthProviders)
 	mux.HandleFunc("POST /v1/auth/register", s.handleRegister)
@@ -95,8 +144,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sessions/{id}", s.handleGet)
 	mux.HandleFunc("DELETE /v1/sessions/{id}", s.handleDelete)
 	mux.HandleFunc("POST /v1/sessions/{id}/prompts", s.handlePrompt)
+	mux.HandleFunc("PUT /v1/sessions/{id}/model", s.handleSetSessionModel)
+	mux.HandleFunc("GET /v1/sessions/{id}/models", s.handleSessionModels)
 	mux.HandleFunc("POST /v1/sessions/{id}/cancel", s.handleCancel)
 	mux.HandleFunc("PUT /v1/sessions/{id}/title", s.handleRenameSession)
+	mux.HandleFunc("GET /v1/sessions/{id}/plan", s.handleSessionPlan)
+	mux.HandleFunc("PUT /v1/sessions/{id}/plan-mode", s.handleSessionPlanMode)
+	mux.HandleFunc("POST /v1/sessions/{id}/plan/approve", s.handleApproveSessionPlan)
+	mux.HandleFunc("PUT /v1/sessions/{id}/plan/tasks/{taskID}", s.handleSessionPlanTask)
 	mux.HandleFunc("GET /v1/sessions/{id}/events", s.handleEvents)
 	mux.HandleFunc("GET /v1/sessions/{id}/history", s.handleHistory)
 	mux.HandleFunc("GET /v1/approvals", s.handleApprovals)
@@ -137,8 +192,8 @@ func (s *Server) cors(next http.Handler) http.Handler {
 		} else {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 		}
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Sounder-Client")
 		w.Header().Set("Access-Control-Max-Age", "600")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -157,6 +212,10 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if strings.Contains(r.URL.Path, "/desktop/proxy/") {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if ctx, ok := s.authenticate(r); ok {
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), authCtxKey{}, ctx)))
 			return
@@ -166,7 +225,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), authCtxKey{}, ctx)))
 			return
 		}
-		if publicAuthPath(r.URL.Path) {
+		if publicAuthPath(r.URL.Path, r.Method) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -189,6 +248,10 @@ func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleWorkers(w http.ResponseWriter, r *http.Request) {
+	if s.gw == nil {
+		writeErr(w, http.StatusServiceUnavailable, "gateway unavailable")
+		return
+	}
 	ws, err := s.gw.ListWorkers(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
@@ -210,6 +273,10 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
+	if s.gw == nil {
+		writeErr(w, http.StatusServiceUnavailable, "gateway unavailable")
+		return
+	}
 
 	workerID := req.WorkerID
 	if workerID == "" {
@@ -219,6 +286,60 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusServiceUnavailable, err.Error())
 			return
 		}
+	}
+	ctx := authFrom(r)
+	if !ctx.Admin {
+		devices, err := s.store.ListDevices(ctx.UserID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		allowed := false
+		for _, device := range devices {
+			if device.WorkerID == workerID && s.deviceAccessibleFromRequest(r, device) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			writeErr(w, http.StatusNotFound, "device not found")
+			return
+		}
+	}
+	devices, err := s.store.ListDevices(ctx.UserID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to load device settings: "+err.Error())
+		return
+	}
+	for _, device := range devices {
+		if device.WorkerID != workerID || device.UserID != ctx.UserID {
+			continue
+		}
+		var cfg store.AccountAgentConfig
+		needsAccountConfig := device.InheritModels || device.InheritMCP || device.InheritSkills || device.ApprovalMode == ""
+		if needsAccountConfig {
+			cfg, err = s.store.GetAccountAgentConfig(ctx.UserID)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "failed to load account settings: "+err.Error())
+				return
+			}
+			if err := s.applyAccountAgentConfig(r, device, cfg); err != nil {
+				writeErr(w, http.StatusBadGateway, "failed to apply account settings: "+err.Error())
+				return
+			}
+		}
+		if device.ApprovalMode != "" {
+			if err := s.applyDeviceApprovalMode(r, device, device.ApprovalMode); err != nil {
+				writeErr(w, http.StatusBadGateway, "failed to apply device approval mode: "+err.Error())
+				return
+			}
+		}
+		if device.InheritModels {
+			req.Model = cfg.Model
+		} else {
+			req.Model = device.DefaultModel
+		}
+		break
 	}
 
 	status, body, err := s.gw.RPC(r.Context(), workerID, http.MethodPost, "/v1/sessions", map[string]any{
@@ -246,7 +367,6 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
-	ctx := authFrom(r)
 	owner := ctx.UserID
 	sess := store.Session{
 		ID:        created.ID,
@@ -273,11 +393,6 @@ func (s *Server) pickWorker(ctx context.Context) (string, error) {
 	}
 	for _, w := range ws {
 		if w.Kind == "cloud" && w.Used < w.Capacity {
-			return w.ID, nil
-		}
-	}
-	for _, w := range ws {
-		if w.Used < w.Capacity {
 			return w.ID, nil
 		}
 	}
@@ -309,10 +424,31 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 		}
 		list = filtered
 	}
+	if !ctx.Admin {
+		devices, err := s.store.ListDevices(ctx.UserID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		allowed := make(map[string]bool, len(devices))
+		for _, device := range devices {
+			if s.deviceAccessibleFromRequest(r, device) {
+				allowed[device.WorkerID] = true
+			}
+		}
+		filtered := make([]store.Session, 0, len(list))
+		for _, sess := range list {
+			if allowed[sess.WorkerID] {
+				filtered = append(filtered, sess)
+			}
+		}
+		list = filtered
+	}
 
 	// 向各 Worker 拉一次实时状态，合并进列表（失败就退回库里的状态）。
 	type liveState struct {
 		State        string
+		Model        string
 		Title        string
 		Pending      string
 		PendingN     int
@@ -335,6 +471,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 		var out struct {
 			Sessions []struct {
 				ID           string `json:"id"`
+				Model        string `json:"model"`
 				State        string `json:"state"`
 				Title        string `json:"title"`
 				Pending      string `json:"pending"`
@@ -347,7 +484,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, item := range out.Sessions {
 			live[item.ID] = liveState{
-				State: item.State, Title: item.Title, Pending: item.Pending,
+				State: item.State, Model: item.Model, Title: item.Title, Pending: item.Pending,
 				PendingN: item.PendingN, LastActiveAt: item.LastActiveAt,
 			}
 		}
@@ -357,6 +494,9 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 	for _, sess := range list {
 		v := sessionView{Session: sess}
 		if st, ok := live[sess.ID]; ok {
+			if st.Model != "" {
+				v.Model = st.Model
+			}
 			if st.State != "" {
 				v.State = st.State
 			}
@@ -376,7 +516,20 @@ func (s *Server) ownedSession(r *http.Request, id string) (store.Session, error)
 	if ctx.Admin {
 		return s.store.Get(id)
 	}
-	return s.store.GetOwned(id, ctx.UserID)
+	sess, err := s.store.GetOwned(id, ctx.UserID)
+	if err != nil {
+		return store.Session{}, err
+	}
+	devices, err := s.store.ListDevices(ctx.UserID)
+	if err != nil {
+		return store.Session{}, err
+	}
+	for _, device := range devices {
+		if device.WorkerID == sess.WorkerID && s.deviceAccessibleFromRequest(r, device) {
+			return sess, nil
+		}
+	}
+	return store.Session{}, store.ErrNotFound
 }
 
 func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
@@ -394,18 +547,20 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
+	if s.gw == nil {
+		writeErr(w, http.StatusServiceUnavailable, "gateway unavailable; session was not deleted")
+		return
+	}
 	// Worker 离线时先标成 deleting，由巡检在它恢复后补删，避免本地 JSONL 残留。
 	// 网关在 worker 不在线时返回 503（此时 err 仍为 nil），必须看状态码。
-	if s.gw != nil {
-		status, _, err := s.gw.RPC(r.Context(), sess.WorkerID, http.MethodDelete, "/v1/sessions/"+sess.ID, nil)
-		if err != nil || status >= http.StatusBadRequest && status != http.StatusNotFound {
-			_ = s.store.UpdateState(sess.ID, "deleting")
-			writeJSON(w, http.StatusAccepted, map[string]any{
-				"status": "pending",
-				"detail": "worker 离线，已排队删除，恢复后自动清理",
-			})
-			return
-		}
+	status, _, err := s.gw.RPC(r.Context(), sess.WorkerID, http.MethodDelete, "/v1/sessions/"+sess.ID, nil)
+	if err != nil || status >= http.StatusBadRequest && status != http.StatusNotFound {
+		_ = s.store.UpdateState(sess.ID, "deleting")
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"status": "pending",
+			"detail": "worker 离线，已排队删除，恢复后自动清理",
+		})
+		return
 	}
 	_ = s.store.Delete(sess.ID)
 	s.audit(r, "session.delete", map[string]any{"sessionId": sess.ID, "workerId": sess.WorkerID})
@@ -416,6 +571,10 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	sess, err := s.ownedSession(r, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if s.gw == nil {
+		writeErr(w, http.StatusServiceUnavailable, "gateway unavailable")
 		return
 	}
 
@@ -448,14 +607,129 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]string{"disposition": "started"})
 }
 
+func (s *Server) handleSessionModels(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.ownedSession(r, r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "session not found")
+		return
+	}
+	if s.gw == nil {
+		writeErr(w, http.StatusBadGateway, "gateway unavailable")
+		return
+	}
+	status, body, err := s.gw.RPC(r.Context(), sess.WorkerID, http.MethodGet, "/v1/models/config", nil)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+func (s *Server) handleSetSessionModel(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.ownedSession(r, r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "session not found")
+		return
+	}
+	var req struct {
+		Model string `json:"model"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&req); err != nil || strings.TrimSpace(req.Model) == "" {
+		writeErr(w, http.StatusBadRequest, "invalid model")
+		return
+	}
+	if s.gw == nil {
+		writeErr(w, http.StatusBadGateway, "gateway unavailable")
+		return
+	}
+	status, body, err := s.gw.RPC(r.Context(), sess.WorkerID, http.MethodPut, "/v1/sessions/"+sess.ID+"/model", req)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if status != http.StatusOK {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write(body)
+		return
+	}
+	if err := s.store.UpdateModel(sess.ID, req.Model); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"model": req.Model})
+}
+
+func (s *Server) handleSessionPlan(w http.ResponseWriter, r *http.Request) {
+	s.proxySessionPlan(w, r, "/plan")
+}
+
+func (s *Server) handleSessionPlanMode(w http.ResponseWriter, r *http.Request) {
+	s.proxySessionPlan(w, r, "/plan-mode")
+}
+
+func (s *Server) handleApproveSessionPlan(w http.ResponseWriter, r *http.Request) {
+	s.proxySessionPlan(w, r, "/plan/approve")
+}
+
+func (s *Server) handleSessionPlanTask(w http.ResponseWriter, r *http.Request) {
+	s.proxySessionPlan(w, r, "/plan/tasks/"+url.PathEscape(r.PathValue("taskID")))
+}
+
+func (s *Server) proxySessionPlan(w http.ResponseWriter, r *http.Request, workerPath string) {
+	sess, err := s.ownedSession(r, r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "session not found")
+		return
+	}
+	if s.gw == nil {
+		writeErr(w, http.StatusServiceUnavailable, "gateway unavailable")
+		return
+	}
+	var body any
+	if r.Method != http.MethodGet {
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "request body is too large or unreadable")
+			return
+		}
+		body = json.RawMessage(data)
+	}
+	status, response, err := s.gw.RPC(r.Context(), sess.WorkerID, r.Method,
+		"/v1/sessions/"+url.PathEscape(sess.ID)+workerPath, body)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(response)
+}
+
 func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 	sess, err := s.ownedSession(r, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
-	_, _, _ = s.gw.RPC(r.Context(), sess.WorkerID, http.MethodPost,
+	if s.gw == nil {
+		writeErr(w, http.StatusServiceUnavailable, "gateway unavailable")
+		return
+	}
+	status, body, err := s.gw.RPC(r.Context(), sess.WorkerID, http.MethodPost,
 		"/v1/sessions/"+sess.ID+"/cancel", nil)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if status < 200 || status >= 300 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write(body)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -464,6 +738,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	sess, err := s.ownedSession(r, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if s.gw == nil {
+		writeErr(w, http.StatusServiceUnavailable, "gateway unavailable")
 		return
 	}
 	flusher, ok := w.(http.Flusher)
@@ -526,6 +804,13 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
+	if s.serveArchivedHistory(w, r, sess) {
+		return
+	}
+	if s.gw == nil {
+		writeErr(w, http.StatusServiceUnavailable, "gateway unavailable")
+		return
+	}
 	status, body, err := s.gw.RPC(r.Context(), sess.WorkerID, http.MethodGet,
 		"/v1/sessions/"+sess.ID+"/history", nil)
 	if err != nil {
@@ -577,6 +862,10 @@ func filterApprovals(r *http.Request, owned map[string]bool, body []byte) []byte
 }
 
 func (s *Server) handleApprovals(w http.ResponseWriter, r *http.Request) {
+	if s.gw == nil {
+		writeErr(w, http.StatusServiceUnavailable, "gateway unavailable")
+		return
+	}
 	workerID := r.URL.Query().Get("workerId")
 	if workerID != "" {
 		status, body, err := s.gw.RPC(r.Context(), workerID, http.MethodGet, "/v1/approvals", nil)
@@ -646,6 +935,10 @@ func (s *Server) handleApprovals(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleApproval(w http.ResponseWriter, r *http.Request) {
+	if s.gw == nil {
+		writeErr(w, http.StatusServiceUnavailable, "gateway unavailable")
+		return
+	}
 	workerID := r.URL.Query().Get("workerId")
 	if workerID == "" {
 		writeErr(w, http.StatusBadRequest, "workerId required")

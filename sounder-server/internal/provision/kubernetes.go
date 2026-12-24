@@ -248,9 +248,14 @@ func (k *Kubernetes) Stop(ctx context.Context, workerID string, form Form) error
 }
 
 func (k *Kubernetes) Delete(ctx context.Context, workerID string) error {
-	_ = k.deletePod(ctx, workerID)
-	_ = k.do(ctx, http.MethodDelete,
+	if err := k.deletePod(ctx, workerID); err != nil {
+		return err
+	}
+	err := k.do(ctx, http.MethodDelete,
 		"/api/v1/namespaces/"+k.Namespace+"/persistentvolumeclaims/"+pvcName(workerID), nil, nil)
+	if err != nil && !strings.Contains(err.Error(), "NotFound") {
+		return err
+	}
 	return nil
 }
 

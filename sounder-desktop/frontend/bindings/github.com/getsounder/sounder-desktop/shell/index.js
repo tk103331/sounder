@@ -11,5 +11,8 @@ export {
 
 export {
     Device,
-    Endpoint
+    Endpoint,
+    RemoteDesktop,
+    TerminalResult,
+    WorkspaceEntry
 } from "./models.js";

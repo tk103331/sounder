@@ -73,6 +73,16 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef: { name: sounder-secrets, key: POSTGRES_PASSWORD }
+            - name: MINIO_ENDPOINT
+              value: "http://sounder-minio:9000"
+            - name: MINIO_BUCKET
+              value: "sounder"
+            - name: MINIO_READ_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: { name: sounder-secrets, key: MINIO_READ_USER }
+            - name: MINIO_READ_SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: sounder-secrets, key: MINIO_READ_PASSWORD }
           ports:
             - containerPort: 8000
           securityContext:

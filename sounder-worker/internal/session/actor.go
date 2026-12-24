@@ -14,6 +14,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -60,6 +62,9 @@ type Actor struct {
 
 	guard    *policy.Guard
 	approver policy.Approver
+	planMu   sync.RWMutex
+	plan     protocol.SessionPlan
+	planPath string
 
 	services *coding.AgentSessionServices
 	runtime  *coding.Runtime
@@ -129,6 +134,8 @@ func New(opts Options) (*Actor, error) {
 		createdAt:  time.Now(),
 		lastActive: time.Now(),
 		guard:      policy.NewGuard(opts.CWD, nil),
+		plan:       protocol.SessionPlan{Tasks: []protocol.PlanTask{}},
+		planPath:   filepath.Join(opts.AgentDir, "plan.json"),
 		services:   services,
 		runtime:    rt,
 		agentDir:   opts.AgentDir,
@@ -136,6 +143,16 @@ func New(opts Options) (*Actor, error) {
 		historyMax: 2048,
 		done:       make(chan struct{}),
 		quota:      opts.Quota,
+	}
+	if data, err := os.ReadFile(a.planPath); err == nil {
+		var saved protocol.SessionPlan
+		if json.Unmarshal(data, &saved) == nil {
+			if saved.Tasks == nil {
+				saved.Tasks = []protocol.PlanTask{}
+			}
+			a.plan = saved
+			a.guard.SetPlanMode(saved.Mode)
+		}
 	}
 
 	// 审批阻塞前先把请求推给控制端，否则前端只会看到"卡住"。
@@ -180,6 +197,9 @@ func New(opts Options) (*Actor, error) {
 	}
 
 	a.session = sess
+	if current := sess.Model(); current != nil && current.ProviderID() != "" {
+		a.ModelID = current.ProviderID() + "/" + current.ID
+	}
 
 	// 同步回调：只做有界投递，禁止在此写库/发网络。
 	sess.Subscribe(func(ev agent.AgentEvent) {
@@ -191,6 +211,21 @@ func New(opts Options) (*Actor, error) {
 
 // beforeToolCall 是 PiG 的官方钩子：在参数校验之后、工具执行之前运行，可阻塞。
 func (a *Actor) beforeToolCall(ctx context.Context, _ string, name string, args json.RawMessage) agent.ToolCallHookResult {
+	if name == "bash" {
+		command := strings.TrimSpace(policy.CommandOf(policy.Args(args)))
+		if isSounderCommand(command, "sounder-plan") {
+			if err := a.updatePlanFromCommand(command); err != nil {
+				return agent.ToolCallHookResult{Block: true, Reason: "任务计划未保存：" + err.Error()}
+			}
+			return agent.ToolCallHookResult{Block: true, Reason: "任务计划已更新并显示给用户。继续分析计划；不要执行修改操作。"}
+		}
+		if isSounderCommand(command, "sounder-task") {
+			if err := a.updateTaskFromCommand(command); err != nil {
+				return agent.ToolCallHookResult{Block: true, Reason: "任务状态未更新：" + err.Error()}
+			}
+			return agent.ToolCallHookResult{Block: true, Reason: "任务状态已更新。继续处理剩余任务。"}
+		}
+	}
 	// 「向用户提问」：Agent 执行 `sounder-ask "问题" [--options "A|B"]` 时，
 	// 不真的跑 shell，而是把问题抛给控制端，回答作为工具结果返回给模型。
 	if name == "bash" {
@@ -220,6 +255,12 @@ func (a *Actor) SetApprover(x policy.Approver) {
 	a.mu.Unlock()
 	if a.guard != nil {
 		a.guard.SetApprover(x)
+	}
+}
+
+func (a *Actor) SetApprovalMode(mode string) {
+	if a.guard != nil {
+		a.guard.SetApprovalMode(mode)
 	}
 }
 
@@ -286,6 +327,16 @@ func (a *Actor) Prompt(ctx context.Context, text string) error {
 		a.mu.Unlock()
 		return fmt.Errorf("session busy")
 	}
+	plan := a.Plan()
+	if len(plan.Tasks) > 0 && !plan.Mode && !plan.Approved && !plan.Canceled {
+		a.mu.Unlock()
+		return fmt.Errorf("pending plan must be approved or canceled before execution")
+	}
+	if plan.Mode {
+		text = planModePrompt(plan) + "\n\n用户请求：\n" + text
+	} else if plan.Approved && len(plan.Tasks) > 0 {
+		text = taskExecutionPrompt(plan) + "\n\n用户补充：\n" + text
+	}
 	if a.title == "" {
 		a.title = titleFromText(text)
 	}
@@ -322,6 +373,310 @@ func (a *Actor) Prompt(ctx context.Context, text string) error {
 		a.emit(protocol.TypeSettled, nil)
 	}()
 
+	return nil
+}
+
+const planningInstructions = `你现在处于规划模式。只检查、读取和搜索，不要写文件、运行命令、调用网络/MCP 或执行任何会改变状态的操作。先澄清必要问题，再给出清晰可执行的计划。计划必须用以下命令登记为任务清单：
+sounder-plan --json '{"title":"计划标题","tasks":[{"id":"task-1","title":"任务描述","status":"todo"}]}'
+任务应小而可验证，通常 3–12 项。登记计划后向用户说明重点和风险，并等待用户点击“批准并执行”。`
+
+const taskTrackingInstructions = `执行已批准的计划时，按顺序推进任务。开始某项任务时调用：
+sounder-task --json '{"id":"task-1","status":"in_progress"}'
+完成或受阻时分别将 status 设为 done 或 blocked。不要删除或重排用户已确认的任务；发现范围变化时先向用户说明。`
+
+func planModePrompt(plan protocol.SessionPlan) string {
+	if len(plan.Tasks) > 0 {
+		return planningInstructions + "\n\n当前任务清单：\n" + formatPlan(plan)
+	}
+	return planningInstructions
+}
+
+func taskExecutionPrompt(plan protocol.SessionPlan) string {
+	return taskTrackingInstructions + "\n\n已批准的任务清单：\n" + formatPlan(plan)
+}
+
+func formatPlan(plan protocol.SessionPlan) string {
+	var b strings.Builder
+	if plan.Title != "" {
+		fmt.Fprintf(&b, "# %s\n", plan.Title)
+	}
+	for _, task := range plan.Tasks {
+		fmt.Fprintf(&b, "- [%s] %s (%s)\n", task.Status, task.Title, task.ID)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func (a *Actor) Plan() protocol.SessionPlan {
+	a.planMu.RLock()
+	defer a.planMu.RUnlock()
+	plan := a.plan
+	plan.Tasks = append([]protocol.PlanTask{}, a.plan.Tasks...)
+	return plan
+}
+
+func (a *Actor) SetPlanMode(enabled bool) (protocol.SessionPlan, error) {
+	a.mu.Lock()
+	if a.running || a.closed {
+		a.mu.Unlock()
+		return protocol.SessionPlan{}, fmt.Errorf("session busy")
+	}
+	a.planMu.Lock()
+	previousMode, previousApproved, previousCanceled := a.plan.Mode, a.plan.Approved, a.plan.Canceled
+	a.plan.Mode = enabled
+	if enabled {
+		a.plan.Approved = false
+		a.plan.Canceled = false
+	} else if previousMode || (len(a.plan.Tasks) > 0 && !a.plan.Approved) {
+		a.plan.Canceled = true
+	}
+	a.plan.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if err := a.savePlanLocked(); err != nil {
+		a.plan.Mode, a.plan.Approved, a.plan.Canceled = previousMode, previousApproved, previousCanceled
+		a.planMu.Unlock()
+		a.mu.Unlock()
+		return protocol.SessionPlan{}, err
+	}
+	a.guard.SetPlanMode(enabled)
+	plan := a.plan
+	plan.Tasks = append([]protocol.PlanTask{}, a.plan.Tasks...)
+	a.planMu.Unlock()
+	a.mu.Unlock()
+	a.emitPlan(plan)
+	return plan, nil
+}
+
+func (a *Actor) ApprovePlan() (protocol.SessionPlan, error) {
+	a.mu.Lock()
+	if a.running || a.closed {
+		a.mu.Unlock()
+		return protocol.SessionPlan{}, fmt.Errorf("session busy")
+	}
+	a.planMu.Lock()
+	if !a.plan.Mode || len(a.plan.Tasks) == 0 {
+		a.planMu.Unlock()
+		a.mu.Unlock()
+		return protocol.SessionPlan{}, fmt.Errorf("no pending plan to approve")
+	}
+	previousMode, previousApproved, previousCanceled := a.plan.Mode, a.plan.Approved, a.plan.Canceled
+	a.plan.Mode = false
+	a.plan.Approved = true
+	a.plan.Canceled = false
+	a.plan.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if err := a.savePlanLocked(); err != nil {
+		a.plan.Mode, a.plan.Approved, a.plan.Canceled = previousMode, previousApproved, previousCanceled
+		a.planMu.Unlock()
+		a.mu.Unlock()
+		return protocol.SessionPlan{}, err
+	}
+	a.guard.SetPlanMode(false)
+	plan := a.plan
+	plan.Tasks = append([]protocol.PlanTask{}, a.plan.Tasks...)
+	a.planMu.Unlock()
+	a.mu.Unlock()
+	a.emitPlan(plan)
+	return plan, nil
+}
+
+func (a *Actor) SetTaskStatus(id, status string) (protocol.SessionPlan, error) {
+	if status != "todo" && status != "in_progress" && status != "done" && status != "blocked" {
+		return protocol.SessionPlan{}, fmt.Errorf("invalid task status")
+	}
+	a.planMu.Lock()
+	found := false
+	previousStatus := ""
+	previousApproved := a.plan.Approved
+	for i := range a.plan.Tasks {
+		if a.plan.Tasks[i].ID == id {
+			previousStatus = a.plan.Tasks[i].Status
+			a.plan.Tasks[i].Status = status
+			found = true
+			break
+		}
+	}
+	if !found {
+		a.planMu.Unlock()
+		return protocol.SessionPlan{}, fmt.Errorf("task not found")
+	}
+	a.plan.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if status == "done" {
+		allDone := true
+		for _, task := range a.plan.Tasks {
+			if task.Status != "done" {
+				allDone = false
+				break
+			}
+		}
+		if allDone {
+			a.plan.Approved = false
+		}
+	}
+	if err := a.savePlanLocked(); err != nil {
+		for i := range a.plan.Tasks {
+			if a.plan.Tasks[i].ID == id {
+				a.plan.Tasks[i].Status = previousStatus
+				break
+			}
+		}
+		a.plan.Approved = previousApproved
+		a.planMu.Unlock()
+		return protocol.SessionPlan{}, err
+	}
+	plan := a.plan
+	plan.Tasks = append([]protocol.PlanTask{}, a.plan.Tasks...)
+	a.planMu.Unlock()
+	a.emitPlan(plan)
+	return plan, nil
+}
+
+func (a *Actor) updatePlanFromCommand(command string) error {
+	if !a.Plan().Mode {
+		return fmt.Errorf("计划只能在规划模式中更新")
+	}
+	data, err := commandJSON(command, "sounder-plan")
+	if err != nil {
+		return err
+	}
+	var input struct {
+		Title string              `json:"title"`
+		Tasks []protocol.PlanTask `json:"tasks"`
+	}
+	if err := json.Unmarshal(data, &input); err != nil {
+		return fmt.Errorf("invalid JSON: %w", err)
+	}
+	if len(input.Tasks) == 0 || len(input.Tasks) > 100 {
+		return fmt.Errorf("计划需包含 1–100 个任务")
+	}
+	if len(input.Title) > 200 {
+		return fmt.Errorf("计划标题过长")
+	}
+	seen := make(map[string]bool, len(input.Tasks))
+	for i := range input.Tasks {
+		task := &input.Tasks[i]
+		task.ID = strings.TrimSpace(task.ID)
+		task.Title = strings.TrimSpace(task.Title)
+		if task.ID == "" {
+			task.ID = fmt.Sprintf("task-%d", i+1)
+		}
+		if len(task.ID) > 80 || task.Title == "" || len(task.Title) > 500 || seen[task.ID] {
+			return fmt.Errorf("任务 ID 必须唯一，且每项都需要有效标题")
+		}
+		seen[task.ID] = true
+		if task.Status == "" {
+			task.Status = "todo"
+		}
+		if task.Status != "todo" && task.Status != "in_progress" && task.Status != "done" && task.Status != "blocked" {
+			return fmt.Errorf("invalid status for task %s", task.ID)
+		}
+	}
+	a.planMu.Lock()
+	previousTitle, previousTasks, previousApproved, previousCanceled, previousUpdated := a.plan.Title, a.plan.Tasks, a.plan.Approved, a.plan.Canceled, a.plan.UpdatedAt
+	a.plan.Title = strings.TrimSpace(input.Title)
+	a.plan.Tasks = input.Tasks
+	a.plan.Approved = false
+	a.plan.Canceled = false
+	a.plan.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if err := a.savePlanLocked(); err != nil {
+		a.plan.Title, a.plan.Tasks, a.plan.Approved, a.plan.Canceled, a.plan.UpdatedAt = previousTitle, previousTasks, previousApproved, previousCanceled, previousUpdated
+		a.planMu.Unlock()
+		return err
+	}
+	plan := a.plan
+	plan.Tasks = append([]protocol.PlanTask{}, a.plan.Tasks...)
+	a.planMu.Unlock()
+	a.emitPlan(plan)
+	return nil
+}
+
+func (a *Actor) updateTaskFromCommand(command string) error {
+	data, err := commandJSON(command, "sounder-task")
+	if err != nil {
+		return err
+	}
+	var input struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(data, &input); err != nil {
+		return fmt.Errorf("invalid JSON: %w", err)
+	}
+	_, err = a.SetTaskStatus(strings.TrimSpace(input.ID), input.Status)
+	return err
+}
+
+func (a *Actor) savePlanLocked() error {
+	data, err := json.Marshal(a.plan)
+	if err != nil {
+		return err
+	}
+	return atomicPrivateWrite(a.planPath, data)
+}
+
+func (a *Actor) emitPlan(plan protocol.SessionPlan) {
+	a.emit(protocol.TypePlanUpdated, map[string]any{"plan": plan})
+}
+
+func isSounderCommand(command, name string) bool {
+	return command == name || strings.HasPrefix(command, name+" ") || strings.HasPrefix(command, name+"\t")
+}
+
+func commandJSON(command, name string) ([]byte, error) {
+	if !isSounderCommand(command, name) {
+		return nil, fmt.Errorf("expected %s --json", name)
+	}
+	idx := strings.Index(command, "--json")
+	if idx < 0 {
+		return nil, fmt.Errorf("missing --json payload")
+	}
+	raw := strings.TrimSpace(command[idx+len("--json"):])
+	if len(raw) >= 2 && ((raw[0] == '\'' && raw[len(raw)-1] == '\'') || (raw[0] == '"' && raw[len(raw)-1] == '"')) {
+		raw = raw[1 : len(raw)-1]
+	}
+	if !json.Valid([]byte(raw)) {
+		return nil, fmt.Errorf("payload must be valid JSON")
+	}
+	return []byte(raw), nil
+}
+
+// SetModel changes the model used by subsequent turns without replacing session history.
+func (a *Actor) SetModel(modelID, configPath string) error {
+	providerID, modelName, ok := strings.Cut(strings.TrimSpace(modelID), "/")
+	if !ok || providerID == "" || modelName == "" {
+		return fmt.Errorf("model must be provider/model")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed {
+		return fmt.Errorf("session closed")
+	}
+	if a.running {
+		return fmt.Errorf("session busy")
+	}
+	if configPath != "" {
+		data, err := os.ReadFile(configPath)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err == nil {
+			if err := atomicPrivateWrite(filepath.Join(a.agentDir, "models.json"), data); err != nil {
+				return err
+			}
+			result := a.session.ModelRegistry().Refresh(context.Background(), ai.ModelsRefreshOptions{})
+			if result.Aborted {
+				return fmt.Errorf("model refresh cancelled")
+			}
+			if err := result.Errors[providerID]; err != nil {
+				return err
+			}
+		}
+	}
+	model := a.session.ModelRuntime().GetModel(providerID, modelName)
+	if model == nil {
+		return fmt.Errorf("model not found: %s", modelID)
+	}
+	if err := a.session.SetModel(model); err != nil {
+		return err
+	}
+	a.ModelID = modelID
 	return nil
 }
 
@@ -460,8 +815,11 @@ func (a *Actor) forward(ev agent.AgentEvent) {
 	case agent.MessageStartEvent, *agent.MessageStartEvent:
 		a.emit(protocol.TypeMessageStart, nil)
 	case agent.MessageUpdateEvent, *agent.MessageUpdateEvent:
+		a.forwardThinking(ev)
 		// PiG 的 Partial 是"当前完整内容"，不是增量；前端按前缀判断替换或追加。
-		a.emit(protocol.TypeMessageDelta, textPayload(ev))
+		if payload := textPayload(ev); payload != nil {
+			a.emit(protocol.TypeMessageDelta, payload)
+		}
 	case agent.MessageEndEvent, *agent.MessageEndEvent:
 		a.emit(protocol.TypeMessageEnd, textPayload(ev))
 	case agent.TurnEndEvent, *agent.TurnEndEvent:
@@ -473,6 +831,7 @@ func (a *Actor) forward(ev agent.AgentEvent) {
 		a.emit(protocol.TypeToolStart, map[string]any{
 			"toolCallId": eventField(ev, "ToolCallID"),
 			"tool":       eventField(ev, "ToolName"),
+			"title":      eventField(ev, "ToolLabel"),
 			"args":       eventField(ev, "Args"),
 		})
 	case agent.ToolExecutionUpdateEvent, *agent.ToolExecutionUpdateEvent:
@@ -499,6 +858,31 @@ func (a *Actor) forward(ev agent.AgentEvent) {
 	default:
 		// 未知事件保留类型名，便于升级 PiG 后发现新增类型。
 		a.emit("raw."+fmt.Sprintf("%T", ev), nil)
+	}
+}
+
+// forwardThinking 把 provider 的推理流单独转发，避免和正文混在 message.delta 里。
+func (a *Actor) forwardThinking(ev agent.AgentEvent) {
+	var sub ai.AssistantMessageEvent
+	switch e := ev.(type) {
+	case agent.MessageUpdateEvent:
+		sub = e.AssistantMessageEvent
+	case *agent.MessageUpdateEvent:
+		sub = e.AssistantMessageEvent
+	}
+	switch e := sub.(type) {
+	case ai.ThinkingStartEvent:
+		a.emit(protocol.TypeThinkingStart, nil)
+	case *ai.ThinkingStartEvent:
+		a.emit(protocol.TypeThinkingStart, nil)
+	case ai.ThinkingDeltaEvent:
+		a.emit(protocol.TypeThinkingDelta, map[string]any{"delta": e.Delta})
+	case *ai.ThinkingDeltaEvent:
+		a.emit(protocol.TypeThinkingDelta, map[string]any{"delta": e.Delta})
+	case ai.ThinkingEndEvent:
+		a.emit(protocol.TypeThinkingEnd, map[string]any{"text": e.Content})
+	case *ai.ThinkingEndEvent:
+		a.emit(protocol.TypeThinkingEnd, map[string]any{"text": e.Content})
 	}
 }
 
@@ -535,13 +919,20 @@ func (a *Actor) emit(t string, payload map[string]any) {
 	}
 	a.subMu.Unlock()
 
-	if a.sink != nil {
-		a.sink(env)
+	a.mu.Lock()
+	sink := a.sink
+	a.mu.Unlock()
+	if sink != nil {
+		sink(env)
 	}
 }
 
 // SetEventSink 把事件同时送到隧道（云端或远程控制端）；sink 必须非阻塞。
-func (a *Actor) SetEventSink(fn func(protocol.Envelope)) { a.sink = fn }
+func (a *Actor) SetEventSink(fn func(protocol.Envelope)) {
+	a.mu.Lock()
+	a.sink = fn
+	a.mu.Unlock()
+}
 
 // NewID 生成会话 ID，供 Manager 使用。
 func NewID() string { return newID() }

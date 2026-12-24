@@ -5,16 +5,20 @@ package protocol
 import "time"
 
 const (
-	TypeMessageStart = "message.start"
-	TypeMessageDelta = "message.delta"
-	TypeMessageEnd   = "message.end"
-	TypeToolStart    = "tool.start"
-	TypeToolEnd      = "tool.end"
-	TypeTurnEnd      = "turn.end"
-	TypeSettled      = "session.settled"
-	TypeError        = "error"
-	TypeApprovalAsk  = "approval.requested"
-	TypeApprovalDone = "approval.resolved"
+	TypeMessageStart  = "message.start"
+	TypeMessageDelta  = "message.delta"
+	TypeMessageEnd    = "message.end"
+	TypeThinkingStart = "thinking.start"
+	TypeThinkingDelta = "thinking.delta"
+	TypeThinkingEnd   = "thinking.end"
+	TypeToolStart     = "tool.start"
+	TypeToolEnd       = "tool.end"
+	TypeTurnEnd       = "turn.end"
+	TypeSettled       = "session.settled"
+	TypeError         = "error"
+	TypeApprovalAsk   = "approval.requested"
+	TypeApprovalDone  = "approval.resolved"
+	TypePlanUpdated   = "plan.updated"
 )
 
 // Envelope 是 SSE 的唯一帧类型。seq 单调递增，断线重连按 after 重放。
@@ -52,6 +56,21 @@ type SessionView struct {
 	Workspace    string `json:"workspace,omitempty"`
 	CreatedAt    string `json:"createdAt,omitempty"`
 	LastActiveAt string `json:"lastActiveAt,omitempty"`
+}
+
+type PlanTask struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"` // todo | in_progress | done | blocked
+}
+
+type SessionPlan struct {
+	Title     string     `json:"title,omitempty"`
+	Tasks     []PlanTask `json:"tasks"`
+	Mode      bool       `json:"mode"`
+	Approved  bool       `json:"approved"`
+	Canceled  bool       `json:"canceled,omitempty"`
+	UpdatedAt string     `json:"updatedAt,omitempty"`
 }
 
 type PromptRequest struct {
