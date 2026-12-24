@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/getsounder/sounder-desktop/shell"
-	"github.com/getsounder/sounder-worker/workercli"
+	"github.com/tk103331/sounder-desktop/shell"
+	"github.com/tk103331/sounder-worker/workercli"
 )
 
 func main() {
@@ -36,7 +36,7 @@ func main() {
 	})
 
 	if mode == "devices" {
-		image := "ghcr.io/getsounder/sounder-worker:dev"
+		image := "ghcr.io/tk103331/sounder-worker:dev"
 		if len(os.Args) > 2 {
 			image = os.Args[2]
 		}
@@ -47,7 +47,7 @@ func main() {
 	svc = shell.New(shell.Config{
 		Mode:    mode,
 		Binary:  binary,
-		Image:   "ghcr.io/getsounder/sounder-worker:dev",
+		Image:   "ghcr.io/tk103331/sounder-worker:dev",
 		DataDir: "/tmp/sounder-desktop-data",
 		Model:   "minimax-cn/MiniMax-M3",
 	})

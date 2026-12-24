@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/getsounder/sounder-worker/workercli"
+	"github.com/tk103331/sounder-worker/workercli"
 )
 
 // Exercise the same self-executable worker entry point as the desktop app.

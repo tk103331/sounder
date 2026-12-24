@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/getsounder/sounder-server/internal/store"
+	"github.com/tk103331/sounder-server/internal/store"
 )
 
 // pruneDevices 删除「离线且名下没有会话」的设备。

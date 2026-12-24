@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/getsounder/sounder-server/internal/auth"
-	"github.com/getsounder/sounder-server/internal/store"
+	"github.com/tk103331/sounder-server/internal/auth"
+	"github.com/tk103331/sounder-server/internal/store"
 )
 
 func newTestAPI(_ ...string) (*Server, store.Store, store.AuthStore, http.Handler) {

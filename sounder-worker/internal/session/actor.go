@@ -26,9 +26,9 @@ import (
 	"github.com/MichaelKinsy/PiG/ai"
 	"github.com/MichaelKinsy/PiG/coding"
 
-	"github.com/getsounder/sounder-worker/internal/approval"
-	"github.com/getsounder/sounder-worker/internal/policy"
-	"github.com/getsounder/sounder-worker/internal/protocol"
+	"github.com/tk103331/sounder-worker/internal/approval"
+	"github.com/tk103331/sounder-worker/internal/policy"
+	"github.com/tk103331/sounder-worker/internal/protocol"
 )
 
 // askUserPrompt 告诉模型如何向用户提问（走 sounder-ask，被 beforeToolCall 拦截）。

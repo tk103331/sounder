@@ -1,10 +1,10 @@
-<p align="center"><img src="https://raw.githubusercontent.com/getsounder/sounder/main/docs/assets/logo.svg" width="92" alt="Sounder"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/tk103331/sounder/main/docs/assets/logo.svg" width="92" alt="Sounder"></p>
 <h1 align="center">Sounder</h1>
 <p align="center"><strong>把 Agent 跑在设备与云端之间</strong><br><sub>Agent cloud, on every device.</sub></p>
 
 <p align="center">
-  <a href="https://github.com/getsounder/sounder/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/getsounder/sounder/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/getsounder/sounder/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-4f7cff"></a>
+  <a href="https://github.com/tk103331/sounder/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/tk103331/sounder/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/tk103331/sounder/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-4f7cff"></a>
   <a href="https://getsounder.github.io/sounder/"><img alt="Docs" src="https://img.shields.io/badge/docs-live-4f7cff"></a>
 </p>
 
@@ -30,7 +30,7 @@ Sounder 是一个开源的 Agent 云平台，把**控制面**和**执行面**分
 ## 快速开始
 
 ```bash
-git clone https://github.com/getsounder/sounder.git
+git clone https://github.com/tk103331/sounder.git
 cd sounder
 cp .env.example .env
 # 填模型 key，或使用本地 Ollama：
@@ -44,16 +44,16 @@ open http://localhost:3000
 
 | 仓库 | 说明 |
 |---|---|
-| [sounder](https://github.com/getsounder/sounder) | 控制面、网关、Worker、Web / 桌面 / 移动端 |
+| [sounder](https://github.com/tk103331/sounder) | 控制面、网关、Worker、Web / 桌面 / 移动端 |
 | [.github](https://github.com/getsounder/.github) | 组织主页与社区配置 |
 
 ## 链接
 
 - 官网与文档：https://getsounder.github.io/sounder/
-- 架构说明：[pig-agent-cloud-architecture.md](https://github.com/getsounder/sounder/blob/main/pig-agent-cloud-architecture.md)
-- 设备模型：[docs/devices.md](https://github.com/getsounder/sounder/blob/main/docs/devices.md)
-- 备份恢复：[docs/backup.md](https://github.com/getsounder/sounder/blob/main/docs/backup.md)
-- 发布记录：https://github.com/getsounder/sounder/releases
+- 架构说明：[pig-agent-cloud-architecture.md](https://github.com/tk103331/sounder/blob/main/pig-agent-cloud-architecture.md)
+- 设备模型：[docs/devices.md](https://github.com/tk103331/sounder/blob/main/docs/devices.md)
+- 备份恢复：[docs/backup.md](https://github.com/tk103331/sounder/blob/main/docs/backup.md)
+- 发布记录：https://github.com/tk103331/sounder/releases
 
 <details>
 <summary>English</summary>
@@ -71,7 +71,7 @@ device; desktop, cloud, and mobile share the same session.
 - Self-host with Docker Compose or Kustomize
 
 ```bash
-git clone https://github.com/getsounder/sounder.git
+git clone https://github.com/tk103331/sounder.git
 cd sounder && cp .env.example .env && make up
 ```
 

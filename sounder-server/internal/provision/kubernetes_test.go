@@ -10,7 +10,7 @@ func testK8s() *Kubernetes {
 	return &Kubernetes{
 		APIServer:      "https://k8s.test",
 		Namespace:      "sounder",
-		Image:          "ghcr.io/getsounder/sounder-worker:dev",
+		Image:          "ghcr.io/tk103331/sounder-worker:dev",
 		GatewayURL:     "wss://gateway.example.com/v1/tunnel",
 		ControlPlane:   "https://api.example.com",
 		WorkerKind:     "cloud",
@@ -39,7 +39,7 @@ func TestPodManifest(t *testing.T) {
 
 	for _, want := range []string{
 		`sounder-worker-abc123`,
-		`"image":"ghcr.io/getsounder/sounder-worker:dev"`,
+		`"image":"ghcr.io/tk103331/sounder-worker:dev"`,
 		`-worker-id=dev_abc123`,
 		`-gateway=wss://gateway.example.com/v1/tunnel`,
 		`-device-key=dk_test`,

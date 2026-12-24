@@ -1,4 +1,4 @@
-module github.com/getsounder/sounder-worker
+module github.com/tk103331/sounder-worker
 
 go 1.27.0
 

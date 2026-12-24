@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/getsounder/sounder-server/internal/gateway"
-	"github.com/getsounder/sounder-server/internal/store"
+	"github.com/tk103331/sounder-server/internal/gateway"
+	"github.com/tk103331/sounder-server/internal/store"
 )
 
 // adminOnly 统一拦截非管理员。

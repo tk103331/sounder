@@ -1,11 +1,11 @@
-module github.com/getsounder/sounder-desktop
+module github.com/tk103331/sounder-desktop
 
 go 1.27.0
 
-replace github.com/getsounder/sounder-worker => ../sounder-worker
+replace github.com/tk103331/sounder-worker => ../sounder-worker
 
 require (
-	github.com/getsounder/sounder-worker v0.0.0
+	github.com/tk103331/sounder-worker v0.0.0
 	github.com/wailsapp/wails/v3 v3.2.0
 )
 

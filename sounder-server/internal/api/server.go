@@ -16,12 +16,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/getsounder/sounder-server/internal/archive"
-	"github.com/getsounder/sounder-server/internal/auth"
-	"github.com/getsounder/sounder-server/internal/buildinfo"
-	"github.com/getsounder/sounder-server/internal/gateway"
-	"github.com/getsounder/sounder-server/internal/provision"
-	"github.com/getsounder/sounder-server/internal/store"
+	"github.com/tk103331/sounder-server/internal/archive"
+	"github.com/tk103331/sounder-server/internal/auth"
+	"github.com/tk103331/sounder-server/internal/buildinfo"
+	"github.com/tk103331/sounder-server/internal/gateway"
+	"github.com/tk103331/sounder-server/internal/provision"
+	"github.com/tk103331/sounder-server/internal/store"
 )
 
 type Server struct {

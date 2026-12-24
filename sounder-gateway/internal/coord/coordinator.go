@@ -18,8 +18,8 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/getsounder/sounder-gateway/internal/protocol"
-	"github.com/getsounder/sounder-gateway/internal/registry"
+	"github.com/tk103331/sounder-gateway/internal/protocol"
+	"github.com/tk103331/sounder-gateway/internal/registry"
 )
 
 const (

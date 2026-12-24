@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/getsounder/sounder-server/internal/auth"
-	"github.com/getsounder/sounder-server/internal/store"
+	"github.com/tk103331/sounder-server/internal/auth"
+	"github.com/tk103331/sounder-server/internal/store"
 )
 
 // localUserID 是关闭用户体系（-auth=false）时使用的单租户 owner。

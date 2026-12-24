@@ -23,7 +23,7 @@ macOS 最低版本为 13.0。Wails 原生构建会自动加载编译配置。直
 go run . -model=minimax-cn/MiniMax-M3
 
 # 可选：构建本地沙箱镜像，在设备菜单中创建本地沙箱
-docker build -t ghcr.io/getsounder/sounder-worker:dev ../sounder-worker
+docker build -t ghcr.io/tk103331/sounder-worker:dev ../sounder-worker
 
 # 接入控制面：本机设备登记到服务端，Web/移动端也能看到并切换过来
 go run . \

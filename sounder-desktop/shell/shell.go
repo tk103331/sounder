@@ -68,7 +68,7 @@ func New(cfg Config) *Service {
 		cfg.Mode = "process"
 	}
 	if cfg.Image == "" {
-		cfg.Image = "ghcr.io/getsounder/sounder-worker:dev"
+		cfg.Image = "ghcr.io/tk103331/sounder-worker:dev"
 	}
 	if cfg.Container == "" {
 		cfg.Container = "sounder-desktop"

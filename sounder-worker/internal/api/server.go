@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/getsounder/sounder-worker/internal/approval"
-	"github.com/getsounder/sounder-worker/internal/modelprobe"
-	"github.com/getsounder/sounder-worker/internal/protocol"
-	"github.com/getsounder/sounder-worker/internal/session"
-	"github.com/getsounder/sounder-worker/internal/webproxy"
+	"github.com/tk103331/sounder-worker/internal/approval"
+	"github.com/tk103331/sounder-worker/internal/modelprobe"
+	"github.com/tk103331/sounder-worker/internal/protocol"
+	"github.com/tk103331/sounder-worker/internal/session"
+	"github.com/tk103331/sounder-worker/internal/webproxy"
 )
 
 type Server struct {

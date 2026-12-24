@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/getsounder/sounder-worker/internal/approval"
-	"github.com/getsounder/sounder-worker/internal/protocol"
+	"github.com/tk103331/sounder-worker/internal/approval"
+	"github.com/tk103331/sounder-worker/internal/protocol"
 )
 
 type recordingApprover struct {

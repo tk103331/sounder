@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/getsounder/sounder-server/internal/gateway"
-	"github.com/getsounder/sounder-server/internal/store"
+	"github.com/tk103331/sounder-server/internal/gateway"
+	"github.com/tk103331/sounder-server/internal/store"
 )
 
 func TestDeviceDefaultsEndToEnd(t *testing.T) {

@@ -1,4 +1,4 @@
-module github.com/getsounder/sounder-gateway
+module github.com/tk103331/sounder-gateway
 
 go 1.27.0
 

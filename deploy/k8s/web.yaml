@@ -29,7 +29,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: web
-          image: ghcr.io/getsounder/sounder-web:dev
+          image: ghcr.io/tk103331/sounder-web:dev
           ports:
             - containerPort: 80
           resources:

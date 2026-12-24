@@ -1,4 +1,4 @@
-module github.com/getsounder/sounder-server
+module github.com/tk103331/sounder-server
 
 go 1.27.0
 

@@ -18,11 +18,11 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/getsounder/sounder-gateway/internal/archive"
-	"github.com/getsounder/sounder-gateway/internal/auth"
-	"github.com/getsounder/sounder-gateway/internal/protocol"
-	"github.com/getsounder/sounder-gateway/internal/registry"
-	"github.com/getsounder/sounder-gateway/internal/tunnel"
+	"github.com/tk103331/sounder-gateway/internal/archive"
+	"github.com/tk103331/sounder-gateway/internal/auth"
+	"github.com/tk103331/sounder-gateway/internal/protocol"
+	"github.com/tk103331/sounder-gateway/internal/registry"
+	"github.com/tk103331/sounder-gateway/internal/tunnel"
 )
 
 type Server struct {

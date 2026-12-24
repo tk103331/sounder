@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/getsounder/sounder-worker/internal/session"
+	"github.com/tk103331/sounder-worker/internal/session"
 )
 
 type turnMetadata struct {

@@ -11,8 +11,8 @@ RUN go mod download
 COPY . .
 RUN go build -trimpath \
       -ldflags "-s -w \
-        -X github.com/getsounder/sounder-gateway/internal/buildinfo.Version=${VERSION} \
-        -X github.com/getsounder/sounder-gateway/internal/buildinfo.Commit=${COMMIT}" \
+        -X github.com/tk103331/sounder-gateway/internal/buildinfo.Version=${VERSION} \
+        -X github.com/tk103331/sounder-gateway/internal/buildinfo.Commit=${COMMIT}" \
       -o /out/sounder-gateway ./cmd/sounder-gateway
 
 FROM debian:bookworm-slim

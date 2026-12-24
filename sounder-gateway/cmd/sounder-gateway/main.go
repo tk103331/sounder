@@ -13,11 +13,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/getsounder/sounder-gateway/internal/api"
-	"github.com/getsounder/sounder-gateway/internal/archive"
-	"github.com/getsounder/sounder-gateway/internal/buildinfo"
-	"github.com/getsounder/sounder-gateway/internal/coord"
-	"github.com/getsounder/sounder-gateway/internal/registry"
+	"github.com/tk103331/sounder-gateway/internal/api"
+	"github.com/tk103331/sounder-gateway/internal/archive"
+	"github.com/tk103331/sounder-gateway/internal/buildinfo"
+	"github.com/tk103331/sounder-gateway/internal/coord"
+	"github.com/tk103331/sounder-gateway/internal/registry"
 )
 
 func main() {

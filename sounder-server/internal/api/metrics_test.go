@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/getsounder/sounder-server/internal/store"
+	"github.com/tk103331/sounder-server/internal/store"
 )
 
 func TestNormalizeRoute(t *testing.T) {

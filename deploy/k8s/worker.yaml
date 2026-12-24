@@ -38,7 +38,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: worker
-          image: ghcr.io/getsounder/sounder-worker:dev
+          image: ghcr.io/tk103331/sounder-worker:dev
           args:
             - "-addr=0.0.0.0:8080"
             - "-data=/data"

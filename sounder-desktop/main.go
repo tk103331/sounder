@@ -16,7 +16,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"github.com/getsounder/sounder-desktop/shell"
+	"github.com/tk103331/sounder-desktop/shell"
 )
 
 //go:embed all:frontend/dist
@@ -36,7 +36,7 @@ func main() {
 		return
 	}
 	mode := flag.String("mode", "process", "兼容旧参数；本地电脑始终使用内置原生 Worker")
-	image := flag.String("image", "ghcr.io/getsounder/sounder-worker:dev", "worker 镜像（与云端同 digest）")
+	image := flag.String("image", "ghcr.io/tk103331/sounder-worker:dev", "worker 镜像（与云端同 digest）")
 	workerBin := flag.String("worker", "", "开发调试：覆盖内置原生 Worker 的可执行文件路径")
 	model := flag.String("model", "minimax-cn/MiniMax-M3", "默认模型")
 	workspace := flag.String("workspace", "", "工作区目录（默认 home）")

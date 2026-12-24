@@ -36,7 +36,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: server
-          image: ghcr.io/getsounder/sounder-server:dev
+          image: ghcr.io/tk103331/sounder-server:dev
           args:
             - "-addr=0.0.0.0:8000"
             - "-gateway=$(GATEWAY_URL)"

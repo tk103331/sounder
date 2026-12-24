@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/getsounder/sounder-server/internal/auth"
-	"github.com/getsounder/sounder-server/internal/gateway"
-	"github.com/getsounder/sounder-server/internal/modelprobe"
-	"github.com/getsounder/sounder-server/internal/provision"
-	"github.com/getsounder/sounder-server/internal/store"
+	"github.com/tk103331/sounder-server/internal/auth"
+	"github.com/tk103331/sounder-server/internal/gateway"
+	"github.com/tk103331/sounder-server/internal/modelprobe"
+	"github.com/tk103331/sounder-server/internal/provision"
+	"github.com/tk103331/sounder-server/internal/store"
 )
 
 func (s *Server) handleAccountModelProbe(w http.ResponseWriter, r *http.Request) {

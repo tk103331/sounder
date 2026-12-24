@@ -192,7 +192,7 @@ services:
       - "-public-gateway=${SOUNDER_PUBLIC_GATEWAY:-ws://localhost:19090/v1/tunnel}"
       - "-worker-secret=${SOUNDER_WORKER_SECRET:-dev-worker-secret}"
       - "-provisioner=${SOUNDER_PROVISIONER:-docker}"
-      - "-worker-image=${SOUNDER_WORKER_IMAGE:-ghcr.io/getsounder/sounder-worker:dev}"
+      - "-worker-image=${SOUNDER_WORKER_IMAGE:-ghcr.io/tk103331/sounder-worker:dev}"
       - "-worker-model=${SOUNDER_WORKER_MODEL:-minimax-cn/MiniMax-M3}"
       - "-docker-host=unix:///var/run/docker.sock"
       - "-auth=${SOUNDER_AUTH:-true}"

@@ -115,7 +115,7 @@ func NewDocker(host, image, gatewayURL, workerKind, model string, maxSessions in
 		host = "unix:///var/run/docker.sock"
 	}
 	if image == "" {
-		image = "ghcr.io/getsounder/sounder-worker:dev"
+		image = "ghcr.io/tk103331/sounder-worker:dev"
 	}
 	if workerKind == "" {
 		workerKind = "cloud"

@@ -1,5 +1,5 @@
 import {Events} from "@wailsio/runtime";
-import {GreetService} from "../bindings/github.com/getsounder/sounder-desktop";
+import {GreetService} from "../bindings/github.com/tk103331/sounder-desktop";
 
 const resultElement = document.getElementById('result');
 const timeElement = document.getElementById('time');

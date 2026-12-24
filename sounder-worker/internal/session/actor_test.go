@@ -7,7 +7,7 @@ import (
 	"github.com/MichaelKinsy/PiG/agent"
 	"github.com/MichaelKinsy/PiG/ai"
 
-	"github.com/getsounder/sounder-worker/internal/protocol"
+	"github.com/tk103331/sounder-worker/internal/protocol"
 )
 
 func TestForwardThinkingEvents(t *testing.T) {

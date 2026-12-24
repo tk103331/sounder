@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/getsounder/sounder-gateway/internal/archive"
-	"github.com/getsounder/sounder-gateway/internal/protocol"
-	"github.com/getsounder/sounder-gateway/internal/registry"
+	"github.com/tk103331/sounder-gateway/internal/archive"
+	"github.com/tk103331/sounder-gateway/internal/protocol"
+	"github.com/tk103331/sounder-gateway/internal/registry"
 )
 
 var ErrWorkerOffline = errors.New("worker offline")

@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/getsounder/sounder-worker/internal/approval"
+	"github.com/tk103331/sounder-worker/internal/approval"
 )
 
 var ErrDenied = errors.New("tool call denied by policy")

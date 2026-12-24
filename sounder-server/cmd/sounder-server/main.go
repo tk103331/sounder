@@ -15,12 +15,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/getsounder/sounder-server/internal/api"
-	"github.com/getsounder/sounder-server/internal/archive"
-	"github.com/getsounder/sounder-server/internal/auth"
-	"github.com/getsounder/sounder-server/internal/gateway"
-	"github.com/getsounder/sounder-server/internal/provision"
-	"github.com/getsounder/sounder-server/internal/store"
+	"github.com/tk103331/sounder-server/internal/api"
+	"github.com/tk103331/sounder-server/internal/archive"
+	"github.com/tk103331/sounder-server/internal/auth"
+	"github.com/tk103331/sounder-server/internal/gateway"
+	"github.com/tk103331/sounder-server/internal/provision"
+	"github.com/tk103331/sounder-server/internal/store"
 )
 
 func env(key, def string) string {
@@ -49,7 +49,7 @@ func main() {
 	publicGateway := flag.String("public-gateway", env("SOUNDER_PUBLIC_GATEWAY", ""), "下发给客户端的网关地址（如 wss://gateway.example.com/v1/tunnel）")
 	workerSecret := flag.String("worker-secret", env("SOUNDER_WORKER_SECRET", ""), "设备 worker token 的 HMAC 密钥（与网关一致）")
 	provisioner := flag.String("provisioner", env("SOUNDER_PROVISIONER", "none"), "云端设备 provisioner：none | docker")
-	workerImage := flag.String("worker-image", env("SOUNDER_WORKER_IMAGE", "ghcr.io/getsounder/sounder-worker:dev"), "provisioner 创建的 Worker 镜像")
+	workerImage := flag.String("worker-image", env("SOUNDER_WORKER_IMAGE", "ghcr.io/tk103331/sounder-worker:dev"), "provisioner 创建的 Worker 镜像")
 	workerModel := flag.String("worker-model", env("SOUNDER_WORKER_MODEL", ""), "新 Worker 的默认模型")
 	dockerHost := flag.String("docker-host", env("SOUNDER_DOCKER_HOST", "unix:///var/run/docker.sock"), "Docker socket（-provisioner=docker）")
 	k8sNamespace := flag.String("k8s-namespace", env("SOUNDER_K8S_NAMESPACE", "sounder"), "K8s 命名空间（-provisioner=k8s）")

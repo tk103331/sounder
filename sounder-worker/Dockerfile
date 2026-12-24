@@ -11,8 +11,8 @@ RUN go mod download
 COPY . .
 RUN go build -trimpath \
       -ldflags "-s -w \
-        -X github.com/getsounder/sounder-worker/internal/buildinfo.Version=${VERSION} \
-        -X github.com/getsounder/sounder-worker/internal/buildinfo.Commit=${COMMIT}" \
+        -X github.com/tk103331/sounder-worker/internal/buildinfo.Version=${VERSION} \
+        -X github.com/tk103331/sounder-worker/internal/buildinfo.Commit=${COMMIT}" \
       -o /out/sounder-worker ./cmd/sounder-worker
 
 FROM --platform=linux/amd64 kasmweb/desktop:1.19.0

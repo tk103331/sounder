@@ -1320,7 +1320,7 @@ const isMobileShell = params.get("mode") === "mobile" || isAndroidShell || isWai
 const localWorkerMode = params.get("mode") === "container" || params.get("mode") === "process";
 const isNativeShell = isMobileShell || Boolean(window.__SOUNDER_NATIVE__);
 const isDesktopShell = isWailsShell && !isAndroidShell && params.get("mode") !== "mobile";
-const NATIVE_AUTH_METHOD = "github.com/getsounder/sounder-desktop/shell.AuthService.StartOAuth";
+const NATIVE_AUTH_METHOD = "github.com/tk103331/sounder-desktop/shell.AuthService.StartOAuth";
 
 // Android 的 window.wails 是 Java bridge，不带 JS 运行时；
 // 需要动态加载打包后的 @wailsio/runtime 才能调用 Go 绑定。
@@ -1623,7 +1623,7 @@ async function afterLogin() {
 async function publishLocalDevices() {
   if (!isDesktopShell) return;
   try {
-    const list = await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.ListDevices");
+    const list = await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.ListDevices");
     if (!Array.isArray(list)) return;
 
     // 网关地址由服务端下发，桌面不用自己配。
@@ -1662,7 +1662,7 @@ async function publishLocalDevices() {
           });
           if (key && key.token) {
             await wailsCall(
-              "github.com/getsounder/sounder-desktop/shell.Service.SetDeviceTunnelWithKey",
+              "github.com/tk103331/sounder-desktop/shell.Service.SetDeviceTunnelWithKey",
               d.id, gateway, "", state.apiBase, key.token,
             );
           }
@@ -1673,7 +1673,7 @@ async function publishLocalDevices() {
               body: JSON.stringify({ workerId: d.id, kind: d.kind }),
             });
             if (tk && tk.token) {
-              await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.SetDeviceTunnel", d.id, gateway, tk.token);
+              await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.SetDeviceTunnel", d.id, gateway, tk.token);
             }
           } catch (_) {
             /* 拿不到凭据就继续用启动参数里的 */
@@ -2270,7 +2270,7 @@ function toast(msg) {
 async function openFilePath(path) {
   if (isWailsShell) {
     try {
-      await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.OpenPath", path);
+      await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.OpenPath", path);
       toast("已在 Finder 中定位");
       return;
     } catch (e) {
@@ -5060,7 +5060,7 @@ async function loadDevices() {
   if (localWorkerMode) {
     // 桌面端：设备就是本机的容器/进程，由 Go 侧的设备管理器提供。
     try {
-      const list = await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.ListDevices");
+      const list = await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.ListDevices");
       state.devices = (list || []).map((d) => ({
         id: d.id,
         workerId: d.id,
@@ -5093,7 +5093,7 @@ async function loadDevices() {
   let localDevice = null;
   if (isWailsShell) {
     try {
-      const endpoint = await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.WorkerEndpoint");
+      const endpoint = await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.WorkerEndpoint");
       localDevice = state.devices.find((d) => d.workerId === endpoint?.deviceId) || null;
       if (localDevice) {
         localDevice.local = true;
@@ -5189,13 +5189,13 @@ function renderDeviceMenu() {
 async function toggleLocalComputerSharing(device) {
   const enabled = !device.remoteAccess;
   try {
-    const local = await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.SetDeviceShareEnabled", device.workerId || device.id, enabled);
+    const local = await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.SetDeviceShareEnabled", device.workerId || device.id, enabled);
     try {
       await api(`/v1/devices/${encodeURIComponent(device.id)}/remote-access`, {
         method: "PUT", body: JSON.stringify({ enabled }),
       });
     } catch (err) {
-      await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.SetDeviceShareEnabled", device.workerId || device.id, !enabled);
+      await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.SetDeviceShareEnabled", device.workerId || device.id, !enabled);
       throw err;
     }
     device.remoteAccess = enabled;
@@ -5238,7 +5238,7 @@ async function openRemoteDesktop(device, mode = "center", pane = "desktop") {
       info = await api(`/v1/devices/${encodeURIComponent(device.id)}/desktop`, { method: "POST", body: "{}" });
       cloudRemoteDesktopDeviceID = device.id;
     } else if (localWorkerMode && type === "local-sandbox") {
-      info = await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.OpenRemoteDesktop", device.workerId || device.id);
+      info = await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.OpenRemoteDesktop", device.workerId || device.id);
     } else {
       throw new Error(type === "local-computer" ? "本地电脑使用本机桌面" : "该远程 Worker 尚未开放桌面代理");
     }
@@ -5255,7 +5255,7 @@ async function selectDevice(workerId) {
     $("deviceMenu").hidden = true;
     if (workerId === state.device) return;
     try {
-      const dev = await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.StartDevice", workerId);
+      const dev = await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.StartDevice", workerId);
       const mode = dev.kind === "desktop-process" ? "process" : "container";
       location.href = `/?api=${encodeURIComponent(dev.baseUrl)}&token=${encodeURIComponent(dev.token)}&mode=${mode}&device=${encodeURIComponent(dev.id)}`;
     } catch (e) {
@@ -5279,9 +5279,9 @@ async function toggleDevicePower(d, online) {
   try {
     if (localWorkerMode) {
       if (online) {
-        await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.StopDevice", d.id);
+        await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.StopDevice", d.id);
       } else {
-        await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.StartDevice", d.id);
+        await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.StartDevice", d.id);
       }
       await loadDevices();
       toast(online ? "已关机" : "已开机");
@@ -5308,7 +5308,7 @@ async function createDevice(form) {
     btn.disabled = true;
     btn.textContent = "创建中…";
     try {
-      const dev = await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.AddDeviceWithConfig", "", form, configMode);
+      const dev = await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.AddDeviceWithConfig", "", form, configMode);
       const mode = dev.kind === "desktop-process" ? "process" : "container";
       location.href = `/?api=${encodeURIComponent(dev.baseUrl)}&token=${encodeURIComponent(dev.token)}&mode=${mode}&device=${encodeURIComponent(dev.id)}`;
     } catch (e) {
@@ -5338,7 +5338,7 @@ async function renameDevice(d) {
   if (!name) return;
   try {
     if (localWorkerMode) {
-      await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.RenameDevice", d.id, name);
+      await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.RenameDevice", d.id, name);
       await loadDevices();
       toast("已重命名");
       return;
@@ -5356,7 +5356,7 @@ async function removeDevice(d) {
   if (!confirm(warn)) return;
   try {
     if (localWorkerMode) {
-      await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.RemoveDevice", d.id);
+      await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.RemoveDevice", d.id);
       if (state.device === d.workerId) {
         state.device = "";
         location.reload();
@@ -5395,7 +5395,7 @@ $("addLocalSandbox").onclick = async () => {
   btn.disabled = true;
   btn.textContent = "创建中…";
   try {
-    const dev = await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.AddDeviceWithForm", "", "sandbox");
+    const dev = await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.AddDeviceWithForm", "", "sandbox");
     location.href = `/?api=${encodeURIComponent(dev.baseUrl)}&token=${encodeURIComponent(dev.token)}&mode=container&device=${encodeURIComponent(dev.id)}`;
   } catch (e) {
     toast(e.message || "本地沙箱创建失败");
@@ -5405,7 +5405,7 @@ $("addLocalSandbox").onclick = async () => {
   }
 };
 if (isWailsShell) {
-  wailsCall("github.com/getsounder/sounder-desktop/shell.Service.CanCreateLocalSandbox")
+  wailsCall("github.com/tk103331/sounder-desktop/shell.Service.CanCreateLocalSandbox")
     .then((available) => { $("addLocalSandbox").hidden = !available; })
     .catch(() => { $("addLocalSandbox").hidden = true; });
 }
@@ -5734,7 +5734,7 @@ async function loadWorkspaceFiles() {
   list.replaceChildren();
   try {
     const entries = isLocalComputerWorker()
-      ? await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.ListWorkspaceFiles", workspaceRelativePath)
+      ? await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.ListWorkspaceFiles", workspaceRelativePath)
       : await api(workspaceAPIPath("files", workspaceRelativePath));
     for (const entry of entries || []) {
       const row = document.createElement("button");
@@ -5757,7 +5757,7 @@ async function loadWorkspaceFiles() {
         }
         try {
           const text = isLocalComputerWorker()
-            ? await wailsCall("github.com/getsounder/sounder-desktop/shell.Service.ReadWorkspaceFile", entry.path)
+            ? await wailsCall("github.com/tk103331/sounder-desktop/shell.Service.ReadWorkspaceFile", entry.path)
             : await api(workspaceAPIPath("file", entry.path));
           $("sideFilePreview").value = text;
           $("sideFilePreview").style.display = "block";

@@ -11,7 +11,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/getsounder/sounder-gateway/internal/protocol"
+	"github.com/tk103331/sounder-gateway/internal/protocol"
 )
 
 var ErrClosed = errors.New("tunnel closed")
