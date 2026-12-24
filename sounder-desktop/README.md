@@ -12,6 +12,12 @@ Wails 进程
 
 ## 运行
 
+macOS 最低版本为 13.0。Wails 原生构建会自动加载编译配置。直接执行 `go run`、`go build` 或 `go test` 前，在当前终端的 sounder-desktop 目录执行一次：
+
+```bash
+. ./build/darwin/env.sh
+```
+
 ```bash
 # 默认启动内置原生 Worker，无需 Docker 或单独安装 Worker
 go run . -model=minimax-cn/MiniMax-M3
@@ -136,5 +142,5 @@ wails3 ios xcode:gen
 - container 模式已随 `docker compose` 验证（worker 容器能连 Gateway 并被调度）。
 - `PickDirectory` / Keychain 还没接（Wails v3 的 dialog / keyring API 需要单独确认）。
 - 自动更新未配置（Wails v3 有内置 updater，需要签名密钥）。
-- Wails 版本是 **v3.1.0**，仍是 v3 预发布线；升级时注意 API 变化。
+- Wails 版本是 **v3.2.0**；升级时注意 API 变化。
 - 真机验证依赖真实模型 key；`.env` 里是占位 key 时，prompt 会返回 `401`，但会话、事件流与 UI 流程仍然可用。
